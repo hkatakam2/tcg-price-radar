@@ -36,6 +36,7 @@ The first time you view a product like `238746`, the backend resolves and stores
 ### Data
 - Postgres migration script (`product_mappings` table + optional `mapping_audit_log` to track manual overrides).
 - Seed/import script helper (optional CSV/JSON import for known `tcgplayer_id -> upc` lists).
+- `DATABASE_URL` supports both local Docker Postgres and **AWS RDS Postgres** with no code changes.
 
 ## Acceptance Criteria
 - [ ] Postgres stores and retrieves canonical mappings keyed by `tcgplayer_product_id` across backend restarts.

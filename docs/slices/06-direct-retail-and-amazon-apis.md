@@ -34,6 +34,7 @@ Products with a mapped UPC/ASIN return direct **Best Buy** (with live online/sto
 ### Data
 - Redis key schema: `price_radar:v1:<tcgplayerId>:<source>` storing normalized offers, `fetchedAt`, and source latency/error metadata.
 - Update `.env.example` with `BESTBUY_API_KEY`, `KEEPA_API_KEY`, `REDIS_URL`, `CACHE_TTL_SECONDS`.
+- `REDIS_URL` supports both local Docker Redis and **AWS ElastiCache Redis** with no code changes.
 
 ## Acceptance Criteria
 - [ ] Best Buy Products API returns live price and stock status for a product with a mapped UPC.

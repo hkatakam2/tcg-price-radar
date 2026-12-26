@@ -17,12 +17,14 @@ Opening a TCGplayer Manage Product page triggers a lookup to the local/deployed 
 - Add loading spinner, error state, and **Refresh** button.
 
 ### Backend
-- Scaffold thin HTTP API service (`backend/`) in Node.js/TypeScript or Python/FastAPI with `.env.example`, health endpoint (`GET /health`), and structured error handling.
+- Scaffold thin HTTP API service (`backend/`) in **Node.js/TypeScript** (matching `extension/`) with `.env.example`, health endpoint (`GET /health`), and structured error handling.
+- Keep the service AWS-ready from day 1: stateless, 100% configured via environment variables, with graceful shutdown (`SIGTERM`/`SIGINT`) and a `GET /health` endpoint so it can be containerized and deployed to AWS in [Slice 4b](04b-aws-cloud-deployment.md) without rewrites.
 - Implement eBay OAuth2 client-credentials token caching (auto-refresh before expiry) and **eBay Browse API** adapter:
   - Filter to `buyingOptions:{FIXED_PRICE}` (Buy It Now only).
   - Filter condition to `New`.
   - Sort by `price` (including shipping) ascending and return top N candidates.
   - Normalize response into a unified `Offer` schema (`source`, `title`, `itemPrice`, `shippingPrice`, `landedPrice`, `currency`, `inStock`, `condition`, `url`, `matchConfidence`, `fetchedAt`).
+- Support `EBAY_MODE=mock|live` strictly at the **HTTP transport layer** (feeding realistic raw eBay Browse API JSON fixtures through the real normalizer) so local development and UI testing can proceed while awaiting eBay API approval without bypassing real parsing logic.
 - Keep eBay API credentials strictly server-side (never bundled into the extension).
 
 ### Data
@@ -36,6 +38,7 @@ Opening a TCGplayer Manage Product page triggers a lookup to the local/deployed 
 - [ ] Extension displays live eBay results alongside the TCGplayer reference price with working external links.
 - [ ] Delta vs. TCGplayer Market is accurately computed and visually highlighted when external landed cost is lower.
 - [ ] API failures, rate limits, or missing credentials return clear, structured error states to the UI without hanging.
+- [ ] End-to-end lookup verified against the live eBay Browse API (`EBAY_MODE=live`) once API credentials are active.
 
 ## Edge Cases & Pitfalls
 - **Free shipping vs. unknown shipping:** Handle missing `shippingOptions` cleanly (flag as `Shipping unknown` rather than silently assuming `$0.00`).

@@ -113,3 +113,14 @@ The UI surfaces both **Raw Delta vs. TCGplayer** (sticker/landed vs. TCGplayer M
   - Stock status & Match confidence (`In Stock · UPC Match` vs. `Title Match`)
   - Data freshness (`3m ago`)
 - **CSS isolation:** Use Chrome's native **Side Panel API** (`chrome.sidePanel`) or an injected **Shadow DOM** drawer so TCGplayer admin page styles never conflict with the extension UI.
+
+---
+
+## 6. Deployment & Cloud Path (Local → AWS)
+
+The backend is standardized on **Node.js/TypeScript** (matching `extension/`) and follows a **local-first, AWS-ready** progression:
+
+- **Local development (Slices 2–4):** Run `backend/` directly on `localhost` with `.env` configuration for fast iteration. The server stays stateless, 100% env-var driven, and exposes `GET /health`.
+- **Cloud deployment (Slice 4b):** Package `backend/` in a multi-stage `Dockerfile`, push to **Amazon ECR**, and run on **Amazon App Runner** (chosen over API Gateway + Lambda for native SSE streaming support and minimal ops). All API keys live in **AWS Secrets Manager**, and requests from the extension authenticate with an `X-API-Key` header.
+- **Managed data stores (Slices 5–6):** Swap `DATABASE_URL` from local Docker Postgres to **AWS RDS Postgres** (Slice 5) and `REDIS_URL` from local Docker Redis to **AWS ElastiCache Redis** (Slice 6) with no application code changes.
+
