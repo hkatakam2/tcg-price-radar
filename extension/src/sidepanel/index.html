@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TCG Price Radar</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <div class="brand-text">
+          <h1>TCG Price Radar</h1>
+          <span id="status-pill" class="status-pill status-neutral">Waiting</span>
+        </div>
+      </div>
+      <button id="refresh-btn" class="btn-secondary" type="button" title="Re-read the active TCGplayer page">
+        Re-read Page
+      </button>
+    </header>
+
+    <main class="app-main">
+      <!-- Unsupported page state -->
+      <section id="view-unsupported" class="card state-card hidden" aria-live="polite">
+        <h2>Open a Manage Product Page</h2>
+        <p class="muted">
+          Navigate to a TCGplayer Seller Portal product management page to inspect product context and reference prices.
+        </p>
+        <code class="url-pattern">store.tcgplayer.com/admin/product/manage/&lt;id&gt;</code>
+      </section>
+
+      <!-- Loading state -->
+      <section id="view-loading" class="card state-card hidden" aria-live="polite">
+        <div class="spinner" aria-hidden="true"></div>
+        <p class="muted">Reading TCGplayer page context...</p>
+      </section>
+
+      <!-- Error state -->
+      <section id="view-error" class="card state-card hidden" aria-live="assertive">
+        <h2>Connection Needed</h2>
+        <p id="error-message" class="muted">Reload the TCGplayer tab to connect TCG Price Radar.</p>
+        <button id="retry-btn" class="btn-primary" type="button">Retry</button>
+      </section>
+
+      <!-- Ready state -->
+      <div id="view-ready" class="ready-stack hidden">
+        <section class="card">
+          <div class="section-label">Product Identity</div>
+          <h2 id="product-title" class="product-title">—</h2>
+          <div id="meta-chips" class="chips-row"></div>
+        </section>
+
+        <section id="warnings-box" class="warning-banner hidden" role="status">
+          <div class="warning-title">Partial data detected</div>
+          <ul id="warnings-list" class="warnings-list"></ul>
+        </section>
+
+        <section class="card">
+          <div class="section-label">TCGplayer Reference Prices</div>
+          <div class="kpi-grid">
+            <div class="kpi-card kpi-primary">
+              <span class="kpi-label">TCG Market</span>
+              <span id="price-market" class="kpi-value">—</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">TCG Low</span>
+              <span id="price-low" class="kpi-value">—</span>
+              <span id="price-low-shipping" class="kpi-sub"></span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Last Sold</span>
+              <span id="price-last-sold" class="kpi-value">—</span>
+            </div>
+          </div>
+
+          <div id="secondary-prices" class="secondary-prices hidden">
+            <div class="secondary-item">
+              <span class="secondary-label">Median</span>
+              <span id="price-median" class="secondary-value">—</span>
+            </div>
+            <div class="secondary-item">
+              <span class="secondary-label">High</span>
+              <span id="price-high" class="secondary-value">—</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-header-row">
+            <span class="section-label">External Marketplaces</span>
+            <span class="slice-badge">Coming in Slice 2</span>
+          </div>
+          <table class="offers-table" aria-label="External marketplace offers placeholder">
+            <thead>
+              <tr>
+                <th>Source</th>
+                <th>Landed</th>
+                <th>Delta</th>
+                <th>Stock</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="empty-row">
+                <td colspan="4">
+                  <p class="empty-title">No external lookups yet</p>
+                  <p class="empty-sub">
+                    Live eBay Buy It Now, Mana Pool, and big-box retail comparisons will appear here starting in Slice 2.
+                  </p>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <footer class="app-footer">
+          <span id="extracted-at">Extracted —</span>
+        </footer>
+      </div>
+    </main>
+
+    <script type="module" src="sidepanel.js"></script>
+  </body>
+</html>
