@@ -23,7 +23,7 @@ flowchart LR
     end
 
     subgraph Backend["Backend Aggregator"]
-        API["HTTP + SSE API<br/>(Node/TS or FastAPI)"]
+        API["HTTP + SSE API<br/>(Node.js / TypeScript)"]
         MATCH["Product Mapping &<br/>Match Resolver"]
         CACHE["Redis Cache<br/>(5-15m TTL)"]
         DB["Postgres DB<br/>(tcgplayer_id -> UPC/ASIN/URLs)"]
@@ -82,4 +82,9 @@ Each slice is designed to ship an end-to-end, user-visible capability you can te
 
 ## Development Status
 
-[Slice 1](docs/slices/01-extension-shell-and-context-extraction.md) and [Slice 2](docs/slices/02-backend-api-and-ebay-live-lookup.md) are implemented (`extension/` and `backend/`). Next up is [Slice 3](docs/slices/03-sealed-outlier-filtering-and-spread-math.md) (Issue [#3](https://github.com/hkatakam2/tcg-price-radar/issues/3)).
+[Slice 1](docs/slices/01-extension-shell-and-context-extraction.md) is implemented in `extension/`. Work is proceeding to [Slice 2](docs/slices/02-backend-api-and-ebay-live-lookup.md) (Issue [#2](https://github.com/hkatakam2/tcg-price-radar/issues/2)).
+
+### Workflow
+
+- **Single source of truth:** Detailed specs live in `docs/slices/`. GitHub Issues stay lightweight, linking to the slice doc with its acceptance checklist.
+- **Trunk-Based Development (Slice 2+):** Work on short-lived feature branches (`feat/...`, `fix/...`, `chore/...`), open a PR to `main`, wait for CI checks, verify in Chrome when applicable, then **Squash and merge**.
