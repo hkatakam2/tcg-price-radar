@@ -1,4 +1,5 @@
 import type { EbayBrowseClient } from '../ebay/client.js';
+import { urlsMatch } from '../mappings/enrichment.js';
 import type { AdapterFetchResult, AdapterLookupContext, PriceSourceAdapter } from './types.js';
 
 export interface EbaySourceAdapterOptions {
@@ -16,12 +17,30 @@ export function createEbaySourceAdapter(options: EbaySourceAdapterOptions): Pric
     async fetchOffers(ctx: AdapterLookupContext, signal: AbortSignal): Promise<AdapterFetchResult> {
       // Over-fetch so post-fetch exclusions don't starve accepted results.
       const fetchLimit = Math.min(Math.max(ctx.limit * 3, 30), 50);
-      const result = await options.client.searchBuyItNow(ctx.effectiveQuery, fetchLimit, signal);
+      const upc = ctx.mapping?.upc?.trim() || undefined;
+
+      let result = upc
+        ? await options.client.searchBuyItNow(ctx.effectiveQuery, fetchLimit, signal, { gtin: upc })
+        : await options.client.searchBuyItNow(ctx.effectiveQuery, fetchLimit, signal);
+
+      if (upc && result.offers.length === 0) {
+        result = await options.client.searchBuyItNow(ctx.effectiveQuery, fetchLimit, signal);
+      }
+
+      const verifiedEbayUrl = ctx.mapping?.verifiedUrls?.ebay;
+      const offers = verifiedEbayUrl
+        ? result.offers.map((offer) =>
+            urlsMatch(offer.url, verifiedEbayUrl)
+              ? { ...offer, matchConfidence: 'verified' as const }
+              : offer,
+          )
+        : result.offers;
 
       return {
-        offers: result.offers,
+        offers,
         fetchedAt: result.fetchedAt,
         env: result.source.env,
+        enrichment: result.discoveredGtin ? { upc: result.discoveredGtin } : undefined,
       };
     },
   };

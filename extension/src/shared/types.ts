@@ -148,10 +148,59 @@ export interface StreamSourceErrorEvent {
   timedOut: boolean;
 }
 
+export type MatchSource = 'auto' | 'upc_resolved' | 'user_verified';
+
+export interface VerifiedUrls {
+  ebay?: string | null;
+  bestbuy?: string | null;
+  walmart?: string | null;
+  amazon?: string | null;
+  lgs?: string[];
+}
+
+export interface ProductMapping {
+  tcgplayerId: number;
+  categoryId: number | null;
+  title: string;
+  setName: string | null;
+  productType: ProductType;
+  isSealed: boolean | null;
+  language: ProductLanguage;
+  upc: string | null;
+  altUpcs: string[];
+  asin: string | null;
+  manapoolId: string | null;
+  verifiedUrls: VerifiedUrls;
+  verifiedFields: string[];
+  matchSource: MatchSource;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProductMappingPatch {
+  upc?: string | null;
+  asin?: string | null;
+  manapoolId?: string | null;
+  productType?: ProductType;
+  language?: ProductLanguage;
+  verifiedUrls?: {
+    ebay?: string | null;
+    bestbuy?: string | null;
+    walmart?: string | null;
+    amazon?: string | null;
+    lgs?: string[];
+  };
+}
+
+export interface StreamMappingResolvedEvent {
+  mapping: ProductMapping;
+}
+
 export interface StreamCompleteEvent {
   productId: number;
   query: string;
   classification: LookupClassification;
+  mapping?: ProductMapping | null;
   totalOffers: number;
   totalFiltered: number;
   sources: SourceStatusItem[];
@@ -163,6 +212,7 @@ export interface AggregatedPricesData {
   productId: number;
   query: string;
   classification: LookupClassification | null;
+  mapping?: ProductMapping | null;
   offers: Offer[];
   sources: SourceStatusItem[];
   totalFiltered: number;
@@ -175,6 +225,7 @@ export interface PriceLookupResponse {
   productId: number;
   query: string;
   classification: LookupClassification;
+  mapping?: ProductMapping | null;
   filteredCount: number;
   offers: Offer[];
   source: SourceMeta;
@@ -185,6 +236,7 @@ export interface ApiErrorResponse {
   error: {
     code: string;
     message: string;
+    fieldErrors?: Record<string, string>;
   };
 }
 
@@ -249,6 +301,9 @@ export type ExtensionMessage =
       type: 'SAVE_SETTINGS';
       payload: Partial<Omit<ExtensionSettings, 'spread'>> & { spread?: Partial<SpreadConfig> };
     }
+  | { type: 'GET_MAPPING'; productId: number }
+  | { type: 'SAVE_MAPPING'; productId: number; patch: ProductMappingPatch }
+  | { type: 'RESET_MAPPING_FIELD'; productId: number; field: string }
   | { type: 'PANEL_STATE_UPDATED'; payload: PanelState };
 
 export interface ExtractResponse {

@@ -107,9 +107,143 @@
       <!-- Ready state -->
       <div id="view-ready" class="ready-stack hidden">
         <section class="card">
-          <div class="section-label">Product Identity</div>
+          <div class="section-header-row">
+            <div class="header-label-group">
+              <span class="section-label">Product Identity</span>
+              <span id="mapping-badge" class="confidence-badge hidden"></span>
+            </div>
+            <button
+              id="fix-match-btn"
+              class="btn-secondary btn-compact"
+              type="button"
+              aria-expanded="false"
+              aria-controls="fix-match-panel"
+            >
+              Fix Match
+            </button>
+          </div>
           <h2 id="product-title" class="product-title">—</h2>
           <div id="meta-chips" class="chips-row"></div>
+        </section>
+
+        <section id="fix-match-panel" class="card fix-match-panel hidden" aria-label="Fix product match">
+          <div class="section-header-row">
+            <span class="section-label">Fix Match Override</span>
+            <button id="fix-match-close-btn" class="btn-link" type="button">Close</button>
+          </div>
+          <p class="fix-match-hint">
+            Save a verified UPC, ASIN, or store URL once. Auto-enrichment will never overwrite your verified fields.
+          </p>
+
+          <div class="settings-grid">
+            <label class="field-item">
+              <span class="field-label">
+                UPC / GTIN
+                <button class="field-reset-btn hidden" type="button" data-reset-field="upc">Reset</button>
+              </span>
+              <input id="fm-upc" class="text-input" type="text" placeholder="0195166201856" autocomplete="off" spellcheck="false" />
+              <span id="fm-err-upc" class="field-error hidden"></span>
+            </label>
+            <label class="field-item">
+              <span class="field-label">
+                Amazon ASIN
+                <button class="field-reset-btn hidden" type="button" data-reset-field="asin">Reset</button>
+              </span>
+              <input id="fm-asin" class="text-input" type="text" placeholder="B08XXXXXX1" autocomplete="off" spellcheck="false" />
+              <span id="fm-err-asin" class="field-error hidden"></span>
+            </label>
+            <label class="field-item">
+              <span class="field-label">
+                Mana Pool ID
+                <button class="field-reset-btn hidden" type="button" data-reset-field="manapool_id">Reset</button>
+              </span>
+              <input id="fm-manapool-id" class="text-input" type="text" placeholder="mp_..." autocomplete="off" spellcheck="false" />
+              <span id="fm-err-manapoolId" class="field-error hidden"></span>
+            </label>
+            <label class="field-item">
+              <span class="field-label">Product Type</span>
+              <select id="fm-product-type" class="text-input">
+                <option value="unknown">Auto / Unknown</option>
+                <option value="booster_box">Booster Box</option>
+                <option value="set_booster_box">Set Booster Box</option>
+                <option value="draft_booster_box">Draft Booster Box</option>
+                <option value="play_booster_box">Play Booster Box</option>
+                <option value="collector_booster_box">Collector Booster Box</option>
+                <option value="etb">Elite Trainer Box (ETB)</option>
+                <option value="bundle">Bundle</option>
+                <option value="commander_deck">Commander Deck</option>
+                <option value="single_pack">Single Pack</option>
+                <option value="case">Case</option>
+              </select>
+              <span id="fm-err-productType" class="field-error hidden"></span>
+            </label>
+            <label class="field-item">
+              <span class="field-label">Language</span>
+              <select id="fm-language" class="text-input">
+                <option value="en">English (en)</option>
+                <option value="ja">Japanese (ja)</option>
+                <option value="ko">Korean (ko)</option>
+                <option value="zh">Chinese (zh)</option>
+                <option value="de">German (de)</option>
+                <option value="fr">French (fr)</option>
+                <option value="es">Spanish (es)</option>
+                <option value="it">Italian (it)</option>
+                <option value="pt">Portuguese (pt)</option>
+                <option value="ru">Russian (ru)</option>
+              </select>
+              <span id="fm-err-language" class="field-error hidden"></span>
+            </label>
+          </div>
+
+          <div class="section-label settings-section-gap">Verified Store URLs</div>
+          <div class="fix-match-urls">
+            <label class="field-item">
+              <span class="field-label">
+                Best Buy URL
+                <button class="field-reset-btn hidden" type="button" data-reset-field="verified_urls.bestbuy">Reset</button>
+              </span>
+              <input id="fm-url-bestbuy" class="text-input" type="url" placeholder="https://www.bestbuy.com/..." autocomplete="off" spellcheck="false" />
+              <span id="fm-err-bestbuy" class="field-error hidden"></span>
+            </label>
+            <label class="field-item">
+              <span class="field-label">
+                Walmart URL
+                <button class="field-reset-btn hidden" type="button" data-reset-field="verified_urls.walmart">Reset</button>
+              </span>
+              <input id="fm-url-walmart" class="text-input" type="url" placeholder="https://www.walmart.com/..." autocomplete="off" spellcheck="false" />
+              <span id="fm-err-walmart" class="field-error hidden"></span>
+            </label>
+            <label class="field-item">
+              <span class="field-label">
+                Amazon URL
+                <button class="field-reset-btn hidden" type="button" data-reset-field="verified_urls.amazon">Reset</button>
+              </span>
+              <input id="fm-url-amazon" class="text-input" type="url" placeholder="https://www.amazon.com/dp/..." autocomplete="off" spellcheck="false" />
+              <span id="fm-err-amazon" class="field-error hidden"></span>
+            </label>
+            <label class="field-item">
+              <span class="field-label">
+                eBay URL
+                <button class="field-reset-btn hidden" type="button" data-reset-field="verified_urls.ebay">Reset</button>
+              </span>
+              <input id="fm-url-ebay" class="text-input" type="url" placeholder="https://www.ebay.com/itm/..." autocomplete="off" spellcheck="false" />
+              <span id="fm-err-ebay" class="field-error hidden"></span>
+            </label>
+            <label class="field-item">
+              <span class="field-label">
+                LGS URLs (one per line)
+                <button class="field-reset-btn hidden" type="button" data-reset-field="verified_urls.lgs">Reset</button>
+              </span>
+              <textarea id="fm-url-lgs" class="text-input text-area" rows="2" placeholder="https://www.gamenerdz.com/..." spellcheck="false"></textarea>
+              <span id="fm-err-lgs" class="field-error hidden"></span>
+            </label>
+          </div>
+
+          <div class="settings-actions">
+            <button id="fm-save-btn" class="btn-primary" type="button">Save &amp; Refresh</button>
+            <button id="fm-cancel-btn" class="btn-secondary" type="button">Cancel</button>
+          </div>
+          <div id="fm-feedback" class="settings-feedback hidden" role="status"></div>
         </section>
 
         <section id="warnings-box" class="warning-banner hidden" role="status">

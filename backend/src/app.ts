@@ -7,6 +7,15 @@ import { EbayApiError } from './ebay/errors.js';
 import { classifyProduct } from './guardrails/classifier.js';
 import { applyGuardrails } from './guardrails/filterPipeline.js';
 import { buildEbayQuery } from './guardrails/queryBuilder.js';
+import {
+  InMemoryProductMappingRepository,
+  PostgresProductMappingRepository,
+  type ProductMappingRepository,
+} from './mappings/repository.js';
+import {
+  validateMappingFieldKey,
+  validateMappingPatch,
+} from './mappings/validation.js';
 import { createEbaySourceAdapter } from './sources/ebayAdapter.js';
 import {
   createGoogleShoppingAdapter,
@@ -20,6 +29,7 @@ import type { ApiErrorResponse, PriceLookupResponse } from './types.js';
 export interface AppDependencies {
   ebayClient?: EbayBrowseClient;
   adapters?: PriceSourceAdapter[];
+  mappingRepo?: ProductMappingRepository;
 }
 
 interface PricesQueryString {
@@ -143,7 +153,17 @@ export async function buildApp(
 
   await app.register(cors, {
     origin: parseOrigin(config.corsOrigin),
-    methods: ['GET', 'OPTIONS'],
+    methods: ['GET', 'PUT', 'DELETE', 'OPTIONS'],
+  });
+
+  const mappingRepo: ProductMappingRepository =
+    deps.mappingRepo ??
+    (config.databaseUrl
+      ? new PostgresProductMappingRepository(config.databaseUrl)
+      : new InMemoryProductMappingRepository());
+  await mappingRepo.init();
+  app.addHook('onClose', async () => {
+    await mappingRepo.close();
   });
 
   const baseUrl = getEbayBaseUrl(config.ebayEnv);
@@ -212,6 +232,10 @@ export async function buildApp(
       status: 'ok',
       ebayEnv: config.ebayEnv,
       credentialsConfigured: Boolean(config.ebayClientId && config.ebayClientSecret),
+      database: {
+        mode: mappingRepo.mode,
+        configured: Boolean(config.databaseUrl),
+      },
       sources: {
         ebay_bin: {
           configured: Boolean(config.ebayClientId && config.ebayClientSecret),
@@ -230,6 +254,105 @@ export async function buildApp(
     };
   });
 
+  app.get<{ Params: { tcgplayerId: string } }>(
+    '/api/products/:tcgplayerId/mapping',
+    async (request, reply) => {
+      const tcgplayerId = Number.parseInt(request.params.tcgplayerId, 10);
+      if (!Number.isFinite(tcgplayerId) || tcgplayerId <= 0) {
+        const body: ApiErrorResponse = {
+          error: {
+            code: 'INVALID_ID',
+            message: 'Path parameter "tcgplayerId" must be a positive integer.',
+          },
+        };
+        return reply.status(400).send(body);
+      }
+
+      const mapping = await mappingRepo.getByTcgplayerId(tcgplayerId);
+      if (!mapping) {
+        const body: ApiErrorResponse = {
+          error: {
+            code: 'NOT_FOUND',
+            message: `No canonical mapping found for product #${tcgplayerId}.`,
+          },
+        };
+        return reply.status(404).send(body);
+      }
+      return { mapping };
+    },
+  );
+
+  app.put<{ Params: { tcgplayerId: string }; Body: unknown }>(
+    '/api/products/:tcgplayerId/mapping',
+    async (request, reply) => {
+      const tcgplayerId = Number.parseInt(request.params.tcgplayerId, 10);
+      if (!Number.isFinite(tcgplayerId) || tcgplayerId <= 0) {
+        const body: ApiErrorResponse = {
+          error: {
+            code: 'INVALID_ID',
+            message: 'Path parameter "tcgplayerId" must be a positive integer.',
+          },
+        };
+        return reply.status(400).send(body);
+      }
+
+      const validation = validateMappingPatch(request.body);
+      if (!validation.ok) {
+        const body: ApiErrorResponse = {
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: validation.message,
+            fieldErrors: validation.fieldErrors,
+          },
+        };
+        return reply.status(400).send(body);
+      }
+
+      const mapping = await mappingRepo.applyUserOverride(tcgplayerId, validation.patch);
+      return { mapping };
+    },
+  );
+
+  app.delete<{ Params: { tcgplayerId: string; field: string } }>(
+    '/api/products/:tcgplayerId/mapping/:field',
+    async (request, reply) => {
+      const tcgplayerId = Number.parseInt(request.params.tcgplayerId, 10);
+      if (!Number.isFinite(tcgplayerId) || tcgplayerId <= 0) {
+        const body: ApiErrorResponse = {
+          error: {
+            code: 'INVALID_ID',
+            message: 'Path parameter "tcgplayerId" must be a positive integer.',
+          },
+        };
+        return reply.status(400).send(body);
+      }
+
+      const field = validateMappingFieldKey(request.params.field);
+      if (!field) {
+        const body: ApiErrorResponse = {
+          error: {
+            code: 'INVALID_FIELD',
+            message: `Unknown mapping field "${request.params.field}".`,
+          },
+        };
+        return reply.status(400).send(body);
+      }
+
+      const mapping = await mappingRepo.resetField(tcgplayerId, field);
+      if (!mapping) {
+        const body: ApiErrorResponse = {
+          error: {
+            code: 'NOT_FOUND',
+            message: `No canonical mapping found for product #${tcgplayerId}.`,
+          },
+        };
+        return reply.status(404).send(body);
+      }
+
+      return { mapping };
+    },
+  );
+
   app.get<{ Querystring: PricesQueryString }>('/api/prices', async (request, reply) => {
     const validated = parseValidatedLookupParams(request.query, config.ebayResultLimit);
     if (!validated.ok) {
@@ -237,10 +360,26 @@ export async function buildApp(
       return reply.status(400).send(body);
     }
 
-    const { productId, title, isSealed, limit, tcgMarketPrice, outlierThresholdPct } =
+    const { productId, title, categoryId, isSealed, limit, tcgMarketPrice, outlierThresholdPct } =
       validated.params;
 
-    const { productType, language } = classifyProduct(title, isSealed);
+    const classified = classifyProduct(title, isSealed);
+    let mapping = await mappingRepo.ensureBaseline({
+      tcgplayerId: productId,
+      title,
+      categoryId,
+      isSealed: isSealed ?? null,
+      productType: classified.productType,
+      language: classified.language,
+    });
+
+    const productType = mapping.verifiedFields.includes('product_type')
+      ? mapping.productType
+      : classified.productType;
+    const language = mapping.verifiedFields.includes('language')
+      ? mapping.language
+      : classified.language;
+
     const { effectiveQuery, negativeKeywords } = buildEbayQuery(title, {
       productType,
       language,
@@ -248,7 +387,20 @@ export async function buildApp(
 
     // Over-fetch so post-fetch exclusions don't starve accepted results.
     const fetchLimit = Math.min(Math.max(limit * 3, 30), 50);
-    const result = await ebayClient.searchBuyItNow(effectiveQuery, fetchLimit);
+    const upc = mapping.upc?.trim() || undefined;
+    let result = upc
+      ? await ebayClient.searchBuyItNow(effectiveQuery, fetchLimit, undefined, { gtin: upc })
+      : await ebayClient.searchBuyItNow(effectiveQuery, fetchLimit);
+    if (upc && result.offers.length === 0) {
+      result = await ebayClient.searchBuyItNow(effectiveQuery, fetchLimit);
+    }
+
+    if (result.discoveredGtin) {
+      const enriched = await mappingRepo.applyAutoEnrichment(productId, {
+        upc: result.discoveredGtin,
+      });
+      if (enriched) mapping = enriched;
+    }
 
     const evaluated = applyGuardrails(result.offers, {
       sourceTitle: title,
@@ -271,6 +423,7 @@ export async function buildApp(
         effectiveQuery,
         negativeKeywords,
       },
+      mapping,
       filteredCount: excluded.length,
       offers: [...accepted, ...excluded],
       source: result.source,
@@ -298,7 +451,23 @@ export async function buildApp(
       outlierThresholdPct,
     } = validated.params;
 
-    const { productType, language } = classifyProduct(title, isSealed);
+    const classified = classifyProduct(title, isSealed);
+    const mapping = await mappingRepo.ensureBaseline({
+      tcgplayerId: productId,
+      title,
+      categoryId,
+      isSealed: isSealed ?? null,
+      productType: classified.productType,
+      language: classified.language,
+    });
+
+    const productType = mapping.verifiedFields.includes('product_type')
+      ? mapping.productType
+      : classified.productType;
+    const language = mapping.verifiedFields.includes('language')
+      ? mapping.language
+      : classified.language;
+
     const { effectiveQuery, negativeKeywords } = buildEbayQuery(title, {
       productType,
       language,
@@ -348,12 +517,14 @@ export async function buildApp(
           negativeKeywords,
           tcgMarketPrice,
           outlierThresholdPct,
+          mapping,
         },
         (event) => {
           if (closed || raw.writableEnded || raw.destroyed) return;
           raw.write(`event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`);
         },
         abortController.signal,
+        (patch) => mappingRepo.applyAutoEnrichment(productId, patch),
       );
     } finally {
       closed = true;

@@ -177,10 +177,20 @@ export function createManaPoolAdapter(options: ManaPoolAdapterOptions): PriceSou
       const payload = (await response.json()) as ManaPoolResponse;
       const fetchedAt = payload.meta?.as_of || new Date().toISOString();
       const offers: Offer[] = [];
+      let discoveredManapoolId: string | null = null;
+      const mappedManapoolId = ctx.mapping?.manapoolId?.trim() || null;
+      const manapoolVerified =
+        ctx.mapping?.verifiedFields?.includes('manapool_id') === true;
 
       for (const item of payload.data ?? []) {
         const normalized = normalizeManaPoolProduct(item, ctx.isSealed, fetchedAt);
         if (normalized) {
+          if (item.product_id && (!discoveredManapoolId || item.tcgplayer_product_id === ctx.productId)) {
+            discoveredManapoolId = item.product_id;
+          }
+          if (mappedManapoolId && item.product_id === mappedManapoolId && manapoolVerified) {
+            normalized.matchConfidence = 'verified';
+          }
           offers.push(normalized);
         }
       }
@@ -189,6 +199,7 @@ export function createManaPoolAdapter(options: ManaPoolAdapterOptions): PriceSou
         offers,
         fetchedAt,
         env: 'production',
+        enrichment: discoveredManapoolId ? { manapoolId: discoveredManapoolId } : undefined,
       };
     },
   };
