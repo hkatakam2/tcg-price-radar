@@ -5,6 +5,7 @@ import type {
   ProductLanguage,
   ProductType,
   StreamCompleteEvent,
+  StreamMappingHealedEvent,
   StreamMappingResolvedEvent,
   StreamSourceErrorEvent,
   StreamSourceResultsEvent,
@@ -33,6 +34,8 @@ export interface AdapterFetchResult {
   fetchedAt: string;
   env?: 'sandbox' | 'production';
   enrichment?: AutoEnrichmentPatch;
+  candidateUpcs?: string[];
+  usedUpcFallback?: boolean;
 }
 
 export interface PriceSourceAdapter {
@@ -64,6 +67,7 @@ export class SourceAdapterError extends Error {
 
 export type StreamEvent =
   | { event: 'mapping_resolved'; data: StreamMappingResolvedEvent }
+  | { event: 'mapping_healed'; data: StreamMappingHealedEvent }
   | { event: 'source_started'; data: StreamSourceStartedEvent }
   | { event: 'source_results'; data: StreamSourceResultsEvent }
   | { event: 'source_skipped'; data: StreamSourceSkippedEvent }

@@ -20,6 +20,11 @@ export interface ProductMapping {
   language: ProductLanguage;
   upc: string | null;
   altUpcs: string[];
+  quarantinedUpcs: string[];
+  upcZeroHits: number;
+  lastHealedAt: string | null;
+  lastHealReason: string | null;
+  catalogSource: string | null;
   asin: string | null;
   manapoolId: string | null;
   verifiedUrls: VerifiedUrls;
@@ -56,8 +61,50 @@ export interface ProductMappingPatch {
 
 export interface AutoEnrichmentPatch {
   upc?: string | null;
+  altUpcs?: string[];
   asin?: string | null;
   manapoolId?: string | null;
+}
+
+export interface CatalogSeedRecord {
+  tcgplayerId: number;
+  title: string;
+  categoryId: number;
+  setName: string | null;
+  productType: ProductType;
+  isSealed: boolean;
+  language?: ProductLanguage;
+  upc?: string | null;
+  altUpcs?: string[];
+  manapoolId?: string | null;
+  catalogSource: string;
+}
+
+export interface CatalogSeedItemResult {
+  seeded: boolean;
+  skippedUserVerified: boolean;
+  upcAdded: boolean;
+  altUpcAdded: boolean;
+  manapoolAdded: boolean;
+}
+
+export interface CatalogSeedSummary {
+  categories: number[];
+  groupsProcessed: number;
+  productsScanned: number;
+  sealedSeeded: number;
+  upcsAdded: number;
+  altUpcsAdded: number;
+  manapoolLinked: number;
+  skippedUserVerified: number;
+}
+
+export interface SelfHealEvent {
+  mapping: ProductMapping;
+  healedField: 'upc';
+  badValue: string;
+  reason: string;
+  healedAt: string;
 }
 
 export type MappingFieldKey =
@@ -76,7 +123,7 @@ export type MappingFieldKey =
 export interface MappingAuditEntry {
   id?: number;
   tcgplayerId: number;
-  action: 'user_override' | 'reset_field' | 'auto_enrich';
+  action: 'user_override' | 'reset_field' | 'auto_enrich' | 'self_heal' | 'catalog_seed';
   changedFields: Record<string, unknown>;
   previousValues: Record<string, unknown> | null;
   createdAt: string;

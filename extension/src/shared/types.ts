@@ -168,6 +168,11 @@ export interface ProductMapping {
   language: ProductLanguage;
   upc: string | null;
   altUpcs: string[];
+  quarantinedUpcs?: string[];
+  upcZeroHits?: number;
+  lastHealedAt?: string | null;
+  lastHealReason?: string | null;
+  catalogSource?: string | null;
   asin: string | null;
   manapoolId: string | null;
   verifiedUrls: VerifiedUrls;
@@ -196,6 +201,20 @@ export interface StreamMappingResolvedEvent {
   mapping: ProductMapping;
 }
 
+export interface StreamMappingHealedEvent {
+  mapping: ProductMapping;
+  healedField: 'upc';
+  badValue: string;
+  reason: string;
+  healedAt: string;
+}
+
+export interface HealedNotice {
+  badValue: string;
+  reason: string;
+  healedAt: string;
+}
+
 export interface StreamCompleteEvent {
   productId: number;
   query: string;
@@ -213,6 +232,7 @@ export interface AggregatedPricesData {
   query: string;
   classification: LookupClassification | null;
   mapping?: ProductMapping | null;
+  healedNotice?: HealedNotice | null;
   offers: Offer[];
   sources: SourceStatusItem[];
   totalFiltered: number;

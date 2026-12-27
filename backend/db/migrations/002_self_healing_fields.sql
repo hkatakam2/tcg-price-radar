@@ -1,0 +1,6 @@
+ALTER TABLE product_mappings
+  ADD COLUMN IF NOT EXISTS quarantined_upcs TEXT[] NOT NULL DEFAULT '{}',
+  ADD COLUMN IF NOT EXISTS upc_zero_hits INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS last_healed_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS last_heal_reason TEXT,
+  ADD COLUMN IF NOT EXISTS catalog_source TEXT;

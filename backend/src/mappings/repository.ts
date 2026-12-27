@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
@@ -6,6 +6,8 @@ import type { ProductLanguage, ProductType } from '../types.js';
 import type {
   AutoEnrichmentPatch,
   BaselineMappingInput,
+  CatalogSeedItemResult,
+  CatalogSeedRecord,
   MappingFieldKey,
   MatchSource,
   ProductMapping,
@@ -27,6 +29,14 @@ export interface ProductMappingRepository {
     tcgplayerId: number,
     enrichment: AutoEnrichmentPatch,
   ): Promise<ProductMapping | null>;
+  applyCatalogSeed(record: CatalogSeedRecord): Promise<CatalogSeedItemResult>;
+  recordUpcZeroHit(tcgplayerId: number): Promise<ProductMapping | null>;
+  resetUpcZeroHits(tcgplayerId: number): Promise<void>;
+  quarantineBadUpc(
+    tcgplayerId: number,
+    badUpc: string,
+    reason: string,
+  ): Promise<ProductMapping | null>;
   resetField(tcgplayerId: number, field: MappingFieldKey): Promise<ProductMapping | null>;
 }
 
@@ -45,6 +55,7 @@ function cloneMapping(mapping: ProductMapping): ProductMapping {
   return {
     ...mapping,
     altUpcs: [...mapping.altUpcs],
+    quarantinedUpcs: [...mapping.quarantinedUpcs],
     verifiedUrls: cloneVerifiedUrls(mapping.verifiedUrls),
     verifiedFields: [...mapping.verifiedFields],
   };
@@ -54,6 +65,12 @@ function recomputeMatchSource(mapping: ProductMapping): MatchSource {
   if (mapping.verifiedFields.length > 0) return 'user_verified';
   if (mapping.upc) return 'upc_resolved';
   return 'auto';
+}
+
+function dedupePush(list: string[], value: string): boolean {
+  if (!value || list.includes(value)) return false;
+  list.push(value);
+  return true;
 }
 
 function mergeUserPatch(
@@ -73,8 +90,13 @@ function mergeUserPatch(
     previousValues.upc = existing.upc;
     changedFields.upc = patch.upc ?? null;
     next.upc = patch.upc ?? null;
-    if (next.upc) verifiedSet.add('upc');
-    else verifiedSet.delete('upc');
+    next.upcZeroHits = 0;
+    if (next.upc) {
+      verifiedSet.add('upc');
+      next.quarantinedUpcs = next.quarantinedUpcs.filter((u) => u !== next.upc);
+    } else {
+      verifiedSet.delete('upc');
+    }
   }
 
   if ('asin' in patch) {
@@ -158,14 +180,39 @@ function applyEnrichmentToRecord(
   enrichment: AutoEnrichmentPatch,
 ): { next: ProductMapping; changedFields: Record<string, unknown> } | null {
   const verifiedSet = new Set(existing.verifiedFields);
+  const quarantinedSet = new Set(existing.quarantinedUpcs);
   const changedFields: Record<string, unknown> = {};
   const next = cloneMapping(existing);
 
-  // Never overwrite a user_verified field or an already populated identifier.
-  if (enrichment.upc && !verifiedSet.has('upc') && !existing.upc) {
-    next.upc = enrichment.upc;
-    changedFields.upc = enrichment.upc;
+  if (enrichment.upc && !verifiedSet.has('upc') && !quarantinedSet.has(enrichment.upc)) {
+    if (!existing.upc) {
+      next.upc = enrichment.upc;
+      next.upcZeroHits = 0;
+      changedFields.upc = enrichment.upc;
+    } else if (enrichment.upc !== existing.upc && dedupePush(next.altUpcs, enrichment.upc)) {
+      changedFields.alt_upcs = [...next.altUpcs];
+    }
   }
+
+  if (Array.isArray(enrichment.altUpcs) && enrichment.altUpcs.length > 0) {
+    let added = false;
+    for (const candidate of enrichment.altUpcs) {
+      if (
+        !candidate ||
+        candidate === next.upc ||
+        quarantinedSet.has(candidate)
+      ) {
+        continue;
+      }
+      if (dedupePush(next.altUpcs, candidate)) {
+        added = true;
+      }
+    }
+    if (added) {
+      changedFields.alt_upcs = [...next.altUpcs];
+    }
+  }
+
   if (enrichment.asin && !verifiedSet.has('asin') && !existing.asin) {
     next.asin = enrichment.asin;
     changedFields.asin = enrichment.asin;
@@ -184,6 +231,101 @@ function applyEnrichmentToRecord(
   return { next, changedFields };
 }
 
+function applyCatalogSeedToRecord(
+  existing: ProductMapping,
+  record: CatalogSeedRecord,
+): {
+  next: ProductMapping;
+  changedFields: Record<string, unknown>;
+  result: CatalogSeedItemResult;
+} {
+  const verifiedSet = new Set(existing.verifiedFields);
+  const quarantinedSet = new Set(existing.quarantinedUpcs);
+  const changedFields: Record<string, unknown> = {};
+  const next = cloneMapping(existing);
+  let skippedUserVerified = false;
+  let upcAdded = false;
+  let altUpcAdded = false;
+  let manapoolAdded = false;
+
+  if (!existing.categoryId && record.categoryId) {
+    next.categoryId = record.categoryId;
+    changedFields.category_id = record.categoryId;
+  }
+  if (!existing.setName && record.setName) {
+    next.setName = record.setName;
+    changedFields.set_name = record.setName;
+  }
+  if (existing.isSealed === null) {
+    next.isSealed = record.isSealed;
+    changedFields.is_sealed = record.isSealed;
+  }
+  if (!verifiedSet.has('product_type') && existing.productType === 'unknown' && record.productType !== 'unknown') {
+    next.productType = record.productType;
+    changedFields.product_type = record.productType;
+  }
+
+  if (record.upc) {
+    if (verifiedSet.has('upc')) {
+      skippedUserVerified = true;
+    } else if (!quarantinedSet.has(record.upc)) {
+      if (!next.upc) {
+        next.upc = record.upc;
+        next.upcZeroHits = 0;
+        changedFields.upc = record.upc;
+        upcAdded = true;
+      } else if (record.upc !== next.upc && dedupePush(next.altUpcs, record.upc)) {
+        changedFields.alt_upcs = [...next.altUpcs];
+        altUpcAdded = true;
+      }
+    }
+  }
+
+  if (Array.isArray(record.altUpcs)) {
+    for (const alt of record.altUpcs) {
+      if (!alt || alt === next.upc || quarantinedSet.has(alt)) continue;
+      if (dedupePush(next.altUpcs, alt)) {
+        changedFields.alt_upcs = [...next.altUpcs];
+        altUpcAdded = true;
+      }
+    }
+  }
+
+  if (record.manapoolId) {
+    if (verifiedSet.has('manapool_id')) {
+      skippedUserVerified = true;
+    } else if (!next.manapoolId) {
+      next.manapoolId = record.manapoolId;
+      changedFields.manapool_id = record.manapoolId;
+      manapoolAdded = true;
+    }
+  }
+
+  if (!existing.catalogSource || existing.catalogSource !== record.catalogSource) {
+    if (Object.keys(changedFields).length > 0 || !existing.catalogSource) {
+      next.catalogSource = record.catalogSource;
+      changedFields.catalog_source = record.catalogSource;
+    }
+  }
+
+  next.matchSource = recomputeMatchSource(next);
+  if (Object.keys(changedFields).length > 0) {
+    next.updatedAt = new Date().toISOString();
+  }
+
+  return {
+    next,
+    changedFields,
+    result: {
+      seeded: Object.keys(changedFields).length > 0,
+      skippedUserVerified,
+      upcAdded,
+      altUpcAdded,
+      manapoolAdded,
+    },
+  };
+}
+
 function applyResetField(
   existing: ProductMapping,
   field: MappingFieldKey,
@@ -196,6 +338,7 @@ function applyResetField(
     case 'upc':
       previousValues.upc = existing.upc;
       next.upc = null;
+      next.upcZeroHits = 0;
       verifiedSet.delete('upc');
       break;
     case 'asin':
@@ -329,6 +472,11 @@ export class InMemoryProductMappingRepository implements ProductMappingRepositor
       language: input.language ?? 'en',
       upc: null,
       altUpcs: [],
+      quarantinedUpcs: [],
+      upcZeroHits: 0,
+      lastHealedAt: null,
+      lastHealReason: null,
+      catalogSource: null,
       asin: null,
       manapoolId: null,
       verifiedUrls: {},
@@ -366,6 +514,68 @@ export class InMemoryProductMappingRepository implements ProductMappingRepositor
     return cloneMapping(updated.next);
   }
 
+  async applyCatalogSeed(record: CatalogSeedRecord): Promise<CatalogSeedItemResult> {
+    const existing = await this.ensureBaseline({
+      tcgplayerId: record.tcgplayerId,
+      title: record.title,
+      categoryId: record.categoryId,
+      setName: record.setName,
+      productType: record.productType,
+      isSealed: record.isSealed,
+      language: record.language ?? 'en',
+    });
+    const { next, result } = applyCatalogSeedToRecord(existing, record);
+    this.records.set(record.tcgplayerId, next);
+    return result;
+  }
+
+  async recordUpcZeroHit(tcgplayerId: number): Promise<ProductMapping | null> {
+    const existing = this.records.get(tcgplayerId);
+    if (!existing) return null;
+    const next = cloneMapping(existing);
+    next.upcZeroHits += 1;
+    next.updatedAt = new Date().toISOString();
+    this.records.set(tcgplayerId, next);
+    return cloneMapping(next);
+  }
+
+  async resetUpcZeroHits(tcgplayerId: number): Promise<void> {
+    const existing = this.records.get(tcgplayerId);
+    if (!existing || existing.upcZeroHits === 0) return;
+    const next = cloneMapping(existing);
+    next.upcZeroHits = 0;
+    next.updatedAt = new Date().toISOString();
+    this.records.set(tcgplayerId, next);
+  }
+
+  async quarantineBadUpc(
+    tcgplayerId: number,
+    badUpc: string,
+    reason: string,
+  ): Promise<ProductMapping | null> {
+    const existing = this.records.get(tcgplayerId);
+    if (!existing) return null;
+    // Never auto-quarantine a user-verified UPC.
+    if (existing.verifiedFields.includes('upc')) {
+      return cloneMapping(existing);
+    }
+
+    const next = cloneMapping(existing);
+    dedupePush(next.quarantinedUpcs, badUpc);
+    if (next.upc === badUpc) {
+      next.upc = null;
+    }
+    next.altUpcs = next.altUpcs.filter((u) => u !== badUpc);
+    next.upcZeroHits = 0;
+    const now = new Date().toISOString();
+    next.lastHealedAt = now;
+    next.lastHealReason = reason;
+    next.matchSource = recomputeMatchSource(next);
+    next.updatedAt = now;
+    this.records.set(tcgplayerId, next);
+    return cloneMapping(next);
+  }
+
   async resetField(
     tcgplayerId: number,
     field: MappingFieldKey,
@@ -388,6 +598,11 @@ interface MappingRow {
   language: string;
   upc: string | null;
   alt_upcs: string[] | null;
+  quarantined_upcs: string[] | null;
+  upc_zero_hits: number | null;
+  last_healed_at: Date | string | null;
+  last_heal_reason: string | null;
+  catalog_source: string | null;
   asin: string | null;
   manapool_id: string | null;
   verified_urls: VerifiedUrls | null;
@@ -408,6 +623,15 @@ function rowToMapping(row: MappingRow): ProductMapping {
     language: (row.language || 'en') as ProductLanguage,
     upc: row.upc,
     altUpcs: Array.isArray(row.alt_upcs) ? row.alt_upcs : [],
+    quarantinedUpcs: Array.isArray(row.quarantined_upcs) ? row.quarantined_upcs : [],
+    upcZeroHits: typeof row.upc_zero_hits === 'number' ? row.upc_zero_hits : 0,
+    lastHealedAt: row.last_healed_at
+      ? row.last_healed_at instanceof Date
+        ? row.last_healed_at.toISOString()
+        : String(row.last_healed_at)
+      : null,
+    lastHealReason: row.last_heal_reason ?? null,
+    catalogSource: row.catalog_source ?? null,
     asin: row.asin,
     manapoolId: row.manapool_id,
     verifiedUrls: cloneVerifiedUrls(row.verified_urls),
@@ -429,12 +653,12 @@ export class PostgresProductMappingRepository implements ProductMappingRepositor
   }
 
   async init(): Promise<void> {
-    const migrationPath = path.resolve(
-      __dirname,
-      '../../db/migrations/001_create_product_mappings.sql',
-    );
-    const sql = await readFile(migrationPath, 'utf8');
-    await this.pool.query(sql);
+    const migrationsDir = path.resolve(__dirname, '../../db/migrations');
+    const files = (await readdir(migrationsDir)).filter((f) => f.endsWith('.sql')).sort();
+    for (const file of files) {
+      const sql = await readFile(path.join(migrationsDir, file), 'utf8');
+      await this.pool.query(sql);
+    }
   }
 
   async close(): Promise<void> {
@@ -553,19 +777,23 @@ export class PostgresProductMappingRepository implements ProductMappingRepositor
       const updatedRes = await client.query<MappingRow>(
         `UPDATE product_mappings
          SET upc = $2,
-             asin = $3,
-             manapool_id = $4,
-             product_type = $5,
-             language = $6,
-             verified_urls = $7::jsonb,
-             verified_fields = $8::text[],
-             match_source = $9,
+             quarantined_upcs = $3::text[],
+             upc_zero_hits = $4,
+             asin = $5,
+             manapool_id = $6,
+             product_type = $7,
+             language = $8,
+             verified_urls = $9::jsonb,
+             verified_fields = $10::text[],
+             match_source = $11,
              updated_at = NOW()
          WHERE tcgplayer_id = $1
          RETURNING *`,
         [
           tcgplayerId,
           next.upc,
+          next.quarantinedUpcs,
+          next.upcZeroHits,
           next.asin,
           next.manapoolId,
           next.productType,
@@ -626,19 +854,201 @@ export class PostgresProductMappingRepository implements ProductMappingRepositor
       const savedRes = await client.query<MappingRow>(
         `UPDATE product_mappings
          SET upc = $2,
-             asin = $3,
-             manapool_id = $4,
-             match_source = $5,
+             alt_upcs = $3::text[],
+             upc_zero_hits = $4,
+             asin = $5,
+             manapool_id = $6,
+             match_source = $7,
              updated_at = NOW()
          WHERE tcgplayer_id = $1
          RETURNING *`,
-        [tcgplayerId, next.upc, next.asin, next.manapoolId, next.matchSource],
+        [
+          tcgplayerId,
+          next.upc,
+          next.altUpcs,
+          next.upcZeroHits,
+          next.asin,
+          next.manapoolId,
+          next.matchSource,
+        ],
       );
 
       await client.query(
         `INSERT INTO mapping_audit_log (tcgplayer_id, action, changed_fields, previous_values)
          VALUES ($1, $2, $3::jsonb, $4::jsonb)`,
         [tcgplayerId, 'auto_enrich', JSON.stringify(changedFields), JSON.stringify(null)],
+      );
+
+      await client.query('COMMIT');
+      return rowToMapping(savedRes.rows[0]!);
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async applyCatalogSeed(record: CatalogSeedRecord): Promise<CatalogSeedItemResult> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO product_mappings (
+           tcgplayer_id, category_id, title, set_name, product_type, is_sealed, language
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (tcgplayer_id) DO NOTHING`,
+        [
+          record.tcgplayerId,
+          record.categoryId,
+          record.title,
+          record.setName,
+          record.productType,
+          record.isSealed,
+          record.language ?? 'en',
+        ],
+      );
+
+      const currentRes = await client.query<MappingRow>(
+        'SELECT * FROM product_mappings WHERE tcgplayer_id = $1 FOR UPDATE',
+        [record.tcgplayerId],
+      );
+      const existing = rowToMapping(currentRes.rows[0]!);
+      const { next, changedFields, result } = applyCatalogSeedToRecord(existing, record);
+
+      if (Object.keys(changedFields).length > 0) {
+        await client.query(
+          `UPDATE product_mappings
+           SET category_id = $2,
+               set_name = $3,
+               is_sealed = $4,
+               product_type = $5,
+               upc = $6,
+               alt_upcs = $7::text[],
+               upc_zero_hits = $8,
+               manapool_id = $9,
+               catalog_source = $10,
+               match_source = $11,
+               updated_at = NOW()
+           WHERE tcgplayer_id = $1`,
+          [
+            record.tcgplayerId,
+            next.categoryId,
+            next.setName,
+            next.isSealed,
+            next.productType,
+            next.upc,
+            next.altUpcs,
+            next.upcZeroHits,
+            next.manapoolId,
+            next.catalogSource,
+            next.matchSource,
+          ],
+        );
+
+        await client.query(
+          `INSERT INTO mapping_audit_log (tcgplayer_id, action, changed_fields, previous_values)
+           VALUES ($1, $2, $3::jsonb, $4::jsonb)`,
+          [record.tcgplayerId, 'catalog_seed', JSON.stringify(changedFields), JSON.stringify(null)],
+        );
+      }
+
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async recordUpcZeroHit(tcgplayerId: number): Promise<ProductMapping | null> {
+    const res = await this.pool.query<MappingRow>(
+      `UPDATE product_mappings
+       SET upc_zero_hits = upc_zero_hits + 1,
+           updated_at = NOW()
+       WHERE tcgplayer_id = $1
+       RETURNING *`,
+      [tcgplayerId],
+    );
+    return res.rows[0] ? rowToMapping(res.rows[0]) : null;
+  }
+
+  async resetUpcZeroHits(tcgplayerId: number): Promise<void> {
+    await this.pool.query(
+      `UPDATE product_mappings
+       SET upc_zero_hits = 0,
+           updated_at = NOW()
+       WHERE tcgplayer_id = $1 AND upc_zero_hits > 0`,
+      [tcgplayerId],
+    );
+  }
+
+  async quarantineBadUpc(
+    tcgplayerId: number,
+    badUpc: string,
+    reason: string,
+  ): Promise<ProductMapping | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const currentRes = await client.query<MappingRow>(
+        'SELECT * FROM product_mappings WHERE tcgplayer_id = $1 FOR UPDATE',
+        [tcgplayerId],
+      );
+      if (!currentRes.rows[0]) {
+        await client.query('COMMIT');
+        return null;
+      }
+
+      const existing = rowToMapping(currentRes.rows[0]);
+      if (existing.verifiedFields.includes('upc')) {
+        await client.query('COMMIT');
+        return existing;
+      }
+
+      const next = cloneMapping(existing);
+      dedupePush(next.quarantinedUpcs, badUpc);
+      if (next.upc === badUpc) {
+        next.upc = null;
+      }
+      next.altUpcs = next.altUpcs.filter((u) => u !== badUpc);
+      next.upcZeroHits = 0;
+      next.lastHealReason = reason;
+      next.matchSource = recomputeMatchSource(next);
+
+      const savedRes = await client.query<MappingRow>(
+        `UPDATE product_mappings
+         SET upc = $2,
+             alt_upcs = $3::text[],
+             quarantined_upcs = $4::text[],
+             upc_zero_hits = 0,
+             last_healed_at = NOW(),
+             last_heal_reason = $5,
+             match_source = $6,
+             updated_at = NOW()
+         WHERE tcgplayer_id = $1
+         RETURNING *`,
+        [
+          tcgplayerId,
+          next.upc,
+          next.altUpcs,
+          next.quarantinedUpcs,
+          reason,
+          next.matchSource,
+        ],
+      );
+
+      await client.query(
+        `INSERT INTO mapping_audit_log (tcgplayer_id, action, changed_fields, previous_values)
+         VALUES ($1, $2, $3::jsonb, $4::jsonb)`,
+        [
+          tcgplayerId,
+          'self_heal',
+          JSON.stringify({ quarantined_upc: badUpc, reason }),
+          JSON.stringify({ upc: existing.upc }),
+        ],
       );
 
       await client.query('COMMIT');
@@ -673,19 +1083,21 @@ export class PostgresProductMappingRepository implements ProductMappingRepositor
       const savedRes = await client.query<MappingRow>(
         `UPDATE product_mappings
          SET upc = $2,
-             asin = $3,
-             manapool_id = $4,
-             product_type = $5,
-             language = $6,
-             verified_urls = $7::jsonb,
-             verified_fields = $8::text[],
-             match_source = $9,
+             upc_zero_hits = $3,
+             asin = $4,
+             manapool_id = $5,
+             product_type = $6,
+             language = $7,
+             verified_urls = $8::jsonb,
+             verified_fields = $9::text[],
+             match_source = $10,
              updated_at = NOW()
          WHERE tcgplayer_id = $1
          RETURNING *`,
         [
           tcgplayerId,
           next.upc,
+          next.upcZeroHits,
           next.asin,
           next.manapoolId,
           next.productType,

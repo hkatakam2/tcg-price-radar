@@ -128,12 +128,19 @@ export interface StreamSourceErrorEvent {
   timedOut: boolean;
 }
 
-import type { MatchSource, ProductMapping, VerifiedUrls } from './mappings/types.js';
-export type { MatchSource, ProductMapping, VerifiedUrls };
+import type {
+  MatchSource,
+  ProductMapping,
+  SelfHealEvent,
+  VerifiedUrls,
+} from './mappings/types.js';
+export type { MatchSource, ProductMapping, SelfHealEvent, VerifiedUrls };
 
 export interface StreamMappingResolvedEvent {
   mapping: ProductMapping;
 }
+
+export type StreamMappingHealedEvent = SelfHealEvent;
 
 export interface StreamCompleteEvent {
   productId: number;

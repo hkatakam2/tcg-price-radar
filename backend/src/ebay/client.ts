@@ -23,6 +23,7 @@ export interface EbaySearchResult {
   source: SourceMeta;
   fetchedAt: string;
   discoveredGtin?: string | null;
+  discoveredGtins?: string[];
 }
 
 export class EbayBrowseClient {
@@ -55,16 +56,17 @@ export class EbayBrowseClient {
     const raw = await this.fetchLive(query, limit, true, signal, gtin);
     const defaultMatchConfidence: Offer['matchConfidence'] = gtin ? 'upc' : 'title';
     const offers = normalizeEbaySearchResponse(raw, fetchedAt, limit, defaultMatchConfidence);
-    const discoveredGtin =
-      (raw.itemSummaries ?? [])
-        .map((item) => normalizeValidGtin(item.gtin))
-        .find((val): val is string => Boolean(val)) ?? null;
+    const discoveredGtins = (raw.itemSummaries ?? [])
+      .map((item) => normalizeValidGtin(item.gtin))
+      .filter((val): val is string => Boolean(val));
+    const discoveredGtin = discoveredGtins[0] ?? null;
     const latencyMs = Date.now() - startedAt;
 
     return {
       offers,
       fetchedAt,
       discoveredGtin,
+      discoveredGtins,
       source: {
         id: 'ebay_bin',
         label: 'eBay BIN',

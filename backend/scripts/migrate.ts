@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
@@ -14,13 +14,16 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const migrationPath = path.resolve(__dirname, '../db/migrations/001_create_product_mappings.sql');
-  const sql = await readFile(migrationPath, 'utf8');
+  const migrationsDir = path.resolve(__dirname, '../db/migrations');
+  const files = (await readdir(migrationsDir)).filter((f) => f.endsWith('.sql')).sort();
 
   const pool = new pg.Pool({ connectionString: databaseUrl });
   try {
-    await pool.query(sql);
-    console.log('Migration applied successfully: 001_create_product_mappings.sql');
+    for (const file of files) {
+      const sql = await readFile(path.join(migrationsDir, file), 'utf8');
+      await pool.query(sql);
+      console.log(`Migration applied successfully: ${file}`);
+    }
   } finally {
     await pool.end();
   }

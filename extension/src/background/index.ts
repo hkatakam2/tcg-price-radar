@@ -18,6 +18,7 @@ import {
   type SourceStatusItem,
   type SpreadConfig,
   type StreamCompleteEvent,
+  type StreamMappingHealedEvent,
   type StreamMappingResolvedEvent,
   type StreamSourceErrorEvent,
   type StreamSourceResultsEvent,
@@ -271,6 +272,18 @@ async function fetchPricesForTab(tabId: number, context: ProductContext): Promis
           aggregate = {
             ...aggregate,
             mapping: evt.mapping,
+          };
+          void emitIfCurrent({ status: 'streaming', data: aggregate });
+        } else if (frame.event === 'mapping_healed') {
+          const evt = parsed as StreamMappingHealedEvent;
+          aggregate = {
+            ...aggregate,
+            mapping: evt.mapping,
+            healedNotice: {
+              badValue: evt.badValue,
+              reason: evt.reason,
+              healedAt: evt.healedAt,
+            },
           };
           void emitIfCurrent({ status: 'streaming', data: aggregate });
         } else if (frame.event === 'source_started') {
