@@ -1,4 +1,16 @@
-export type OfferSource = 'ebay_bin';
+export type OfferSource = 'ebay_bin' | 'manapool' | 'google_shopping';
+
+export type SourceGroup = 'marketplace' | 'big_box' | 'lgs';
+
+export type StockStatus = 'in_stock' | 'out_of_stock' | 'unknown';
+
+export type SourceStatusValue =
+  | 'loading'
+  | 'loaded'
+  | 'empty'
+  | 'error'
+  | 'timeout'
+  | 'skipped';
 
 export type ProductType =
   | 'booster_box'
@@ -30,6 +42,10 @@ export type OfferFilterStatus = 'accepted' | 'excluded';
 export interface Offer {
   source: OfferSource;
   sourceLabel: string;
+  merchantName: string;
+  sourceGroup: SourceGroup;
+  stockStatus: StockStatus;
+  latencyMs?: number;
   itemId: string;
   title: string;
   itemPrice: number;
@@ -63,10 +79,72 @@ export interface SourceMeta {
   latencyMs: number;
 }
 
+export interface SourceStatusItem {
+  source: OfferSource;
+  label: string;
+  tier: 1 | 2;
+  status: SourceStatusValue;
+  offerCount: number;
+  filteredCount: number;
+  latencyMs: number | null;
+  message: string | null;
+  env?: 'sandbox' | 'production';
+}
+
+export interface StreamSourceStartedEvent {
+  source: OfferSource;
+  label: string;
+  tier: 1 | 2;
+  startedAt: string;
+}
+
+export interface StreamSourceResultsEvent {
+  source: OfferSource;
+  label: string;
+  tier: 1 | 2;
+  offers: Offer[];
+  acceptedCount: number;
+  filteredCount: number;
+  latencyMs: number;
+  fetchedAt: string;
+  env?: 'sandbox' | 'production';
+}
+
+export interface StreamSourceSkippedEvent {
+  source: OfferSource;
+  label: string;
+  tier: 1 | 2;
+  reason: string;
+  latencyMs: number;
+}
+
+export interface StreamSourceErrorEvent {
+  source: OfferSource;
+  label: string;
+  tier: 1 | 2;
+  code: string;
+  message: string;
+  latencyMs: number;
+  timedOut: boolean;
+}
+
+export interface StreamCompleteEvent {
+  productId: number;
+  query: string;
+  classification: LookupClassification;
+  totalOffers: number;
+  totalFiltered: number;
+  sources: SourceStatusItem[];
+  totalLatencyMs: number;
+  fetchedAt: string;
+}
+
 export interface PriceLookupQuery {
   productId: number;
   title: string;
+  categoryId?: number | null;
   isSealed?: boolean;
+  includeGoogleShopping?: boolean;
   limit?: number;
   tcgMarketPrice?: number | null;
   outlierThresholdPct?: number;

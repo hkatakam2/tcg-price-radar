@@ -82,7 +82,7 @@ Each slice is designed to ship an end-to-end, user-visible capability you can te
 
 ## Development Status
 
-[Slice 1](docs/slices/01-extension-shell-and-context-extraction.md), [Slice 2](docs/slices/02-backend-api-and-ebay-live-lookup.md), and [Slice 3](docs/slices/03-sealed-outlier-filtering-and-spread-math.md) are implemented across `extension/` and `backend/`. Work is proceeding to [Slice 4](docs/slices/04-manapool-and-google-shopping-aggregator.md) (Issue [#4](https://github.com/hkatakam2/tcg-price-radar/issues/4)).
+[Slice 1](docs/slices/01-extension-shell-and-context-extraction.md), [Slice 2](docs/slices/02-backend-api-and-ebay-live-lookup.md), [Slice 3](docs/slices/03-sealed-outlier-filtering-and-spread-math.md), and [Slice 4](docs/slices/04-manapool-and-google-shopping-aggregator.md) are implemented across `extension/` and `backend/`. Next up is [Slice 4b](docs/slices/04b-aws-cloud-deployment.md) (AWS Cloud Deployment, Issue [#9](https://github.com/hkatakam2/tcg-price-radar/issues/9)).
 
 ### Workflow
 

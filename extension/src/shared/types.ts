@@ -18,7 +18,19 @@ export interface ProductContext {
   warnings: string[];
 }
 
-export type OfferSource = 'ebay_bin';
+export type OfferSource = 'ebay_bin' | 'manapool' | 'google_shopping';
+
+export type SourceGroup = 'marketplace' | 'big_box' | 'lgs';
+
+export type StockStatus = 'in_stock' | 'out_of_stock' | 'unknown';
+
+export type SourceStatusValue =
+  | 'loading'
+  | 'loaded'
+  | 'empty'
+  | 'error'
+  | 'timeout'
+  | 'skipped';
 
 export type ProductType =
   | 'booster_box'
@@ -50,6 +62,10 @@ export type OfferFilterStatus = 'accepted' | 'excluded';
 export interface Offer {
   source: OfferSource;
   sourceLabel: string;
+  merchantName?: string;
+  sourceGroup?: SourceGroup;
+  stockStatus?: StockStatus;
+  latencyMs?: number;
   itemId: string;
   title: string;
   itemPrice: number;
@@ -83,6 +99,78 @@ export interface SourceMeta {
   latencyMs: number;
 }
 
+export interface SourceStatusItem {
+  source: OfferSource;
+  label: string;
+  tier: 1 | 2;
+  status: SourceStatusValue;
+  offerCount: number;
+  filteredCount: number;
+  latencyMs: number | null;
+  message: string | null;
+  env?: 'sandbox' | 'production';
+}
+
+export interface StreamSourceStartedEvent {
+  source: OfferSource;
+  label: string;
+  tier: 1 | 2;
+  startedAt: string;
+}
+
+export interface StreamSourceResultsEvent {
+  source: OfferSource;
+  label: string;
+  tier: 1 | 2;
+  offers: Offer[];
+  acceptedCount: number;
+  filteredCount: number;
+  latencyMs: number;
+  fetchedAt: string;
+  env?: 'sandbox' | 'production';
+}
+
+export interface StreamSourceSkippedEvent {
+  source: OfferSource;
+  label: string;
+  tier: 1 | 2;
+  reason: string;
+  latencyMs: number;
+}
+
+export interface StreamSourceErrorEvent {
+  source: OfferSource;
+  label: string;
+  tier: 1 | 2;
+  code: string;
+  message: string;
+  latencyMs: number;
+  timedOut: boolean;
+}
+
+export interface StreamCompleteEvent {
+  productId: number;
+  query: string;
+  classification: LookupClassification;
+  totalOffers: number;
+  totalFiltered: number;
+  sources: SourceStatusItem[];
+  totalLatencyMs: number;
+  fetchedAt: string;
+}
+
+export interface AggregatedPricesData {
+  productId: number;
+  query: string;
+  classification: LookupClassification | null;
+  offers: Offer[];
+  sources: SourceStatusItem[];
+  totalFiltered: number;
+  totalLatencyMs: number | null;
+  fetchedAt: string;
+  isComplete: boolean;
+}
+
 export interface PriceLookupResponse {
   productId: number;
   query: string;
@@ -103,7 +191,8 @@ export interface ApiErrorResponse {
 export type PricesState =
   | { status: 'idle' }
   | { status: 'loading' }
-  | { status: 'loaded'; data: PriceLookupResponse }
+  | { status: 'streaming'; data: AggregatedPricesData }
+  | { status: 'loaded'; data: AggregatedPricesData }
   | { status: 'error'; code: string; message: string };
 
 export interface SpreadConfig {
@@ -132,6 +221,7 @@ export const DEFAULT_SPREAD_CONFIG: SpreadConfig = {
 
 export interface ExtensionSettings {
   backendUrl: string;
+  enableGoogleShopping: boolean;
   spread: SpreadConfig;
 }
 
@@ -139,6 +229,7 @@ export const DEFAULT_BACKEND_URL = 'http://localhost:3001';
 
 export const DEFAULT_EXTENSION_SETTINGS: ExtensionSettings = {
   backendUrl: DEFAULT_BACKEND_URL,
+  enableGoogleShopping: false,
   spread: { ...DEFAULT_SPREAD_CONFIG },
 };
 
@@ -154,7 +245,10 @@ export type ExtensionMessage =
   | { type: 'REFRESH_PRICES' }
   | { type: 'GET_ACTIVE_STATE' }
   | { type: 'GET_SETTINGS' }
-  | { type: 'SAVE_SETTINGS'; payload: Partial<Omit<ExtensionSettings, 'spread'>> & { spread?: Partial<SpreadConfig> } }
+  | {
+      type: 'SAVE_SETTINGS';
+      payload: Partial<Omit<ExtensionSettings, 'spread'>> & { spread?: Partial<SpreadConfig> };
+    }
   | { type: 'PANEL_STATE_UPDATED'; payload: PanelState };
 
 export interface ExtractResponse {

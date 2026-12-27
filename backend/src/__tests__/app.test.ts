@@ -19,6 +19,15 @@ function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     ebayMarketplaceId: 'EBAY_US',
     ebayResultLimit: 10,
     ebayTimeoutMs: 5000,
+    manapoolBaseUrl: 'https://manapool.com/api/v1',
+    manapoolTimeoutMs: 5000,
+    manapoolEmail: '',
+    manapoolAccessToken: '',
+    googleShoppingProvider: 'serpapi',
+    serpapiApiKey: '',
+    serpapiBaseUrl: 'https://serpapi.com',
+    googleShoppingTimeoutMs: 5000,
+    googleShoppingResultLimit: 10,
     ...overrides,
   };
 }

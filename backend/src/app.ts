@@ -7,16 +7,27 @@ import { EbayApiError } from './ebay/errors.js';
 import { classifyProduct } from './guardrails/classifier.js';
 import { applyGuardrails } from './guardrails/filterPipeline.js';
 import { buildEbayQuery } from './guardrails/queryBuilder.js';
+import { createEbaySourceAdapter } from './sources/ebayAdapter.js';
+import {
+  createGoogleShoppingAdapter,
+  SerpApiShoppingClient,
+} from './sources/googleShoppingAdapter.js';
+import { createManaPoolAdapter } from './sources/manapoolAdapter.js';
+import { runMultiSourceStream } from './sources/orchestrator.js';
+import type { PriceSourceAdapter } from './sources/types.js';
 import type { ApiErrorResponse, PriceLookupResponse } from './types.js';
 
 export interface AppDependencies {
   ebayClient?: EbayBrowseClient;
+  adapters?: PriceSourceAdapter[];
 }
 
 interface PricesQueryString {
   productId?: string;
   title?: string;
+  categoryId?: string;
   isSealed?: string;
+  includeGoogleShopping?: string;
   limit?: string;
   tcgMarketPrice?: string;
   outlierThresholdPct?: string;
@@ -33,10 +44,31 @@ function parseOrigin(corsOrigin: string): boolean | string | string[] {
   return corsOrigin;
 }
 
+function resolveCorsHeaderValue(corsOrigin: string, requestOrigin: string | undefined): string {
+  if (corsOrigin === '*') return '*';
+  if (corsOrigin.includes(',')) {
+    const allowed = corsOrigin
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (requestOrigin && allowed.includes(requestOrigin)) {
+      return requestOrigin;
+    }
+    return allowed[0] ?? '*';
+  }
+  return corsOrigin;
+}
+
 function parseOptionalBoolean(raw: string | undefined): boolean | undefined {
   if (raw === 'true') return true;
   if (raw === 'false') return false;
   return undefined;
+}
+
+function parseOptionalPositiveInt(raw: string | undefined): number | null {
+  if (!raw?.trim()) return null;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
 function parseOptionalPositiveNumber(raw: string | undefined): number | null {
@@ -50,6 +82,55 @@ function parseOptionalThreshold(raw: string | undefined): number | undefined {
   const parsed = Number.parseFloat(raw.trim());
   if (!Number.isFinite(parsed)) return undefined;
   return Math.min(99, Math.max(1, parsed));
+}
+
+function parseValidatedLookupParams(query: PricesQueryString, defaultLimit: number) {
+  const rawProductId = query.productId?.trim();
+  const productId = rawProductId ? Number.parseInt(rawProductId, 10) : Number.NaN;
+  if (!Number.isFinite(productId) || productId <= 0) {
+    return {
+      ok: false as const,
+      error: {
+        code: 'INVALID_QUERY',
+        message: 'Query parameter "productId" must be a positive integer.',
+      },
+    };
+  }
+
+  const title = query.title?.trim() ?? '';
+  if (!title) {
+    return {
+      ok: false as const,
+      error: {
+        code: 'INVALID_QUERY',
+        message: 'Query parameter "title" is required and must be non-empty.',
+      },
+    };
+  }
+
+  const categoryId = parseOptionalPositiveInt(query.categoryId);
+  const isSealed = parseOptionalBoolean(query.isSealed);
+  const includeGoogleShopping = parseOptionalBoolean(query.includeGoogleShopping) ?? true;
+  const tcgMarketPrice = parseOptionalPositiveNumber(query.tcgMarketPrice);
+  const outlierThresholdPct = parseOptionalThreshold(query.outlierThresholdPct);
+
+  const rawLimit = query.limit ? Number.parseInt(query.limit, 10) : defaultLimit;
+  const limit =
+    Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 50) : defaultLimit;
+
+  return {
+    ok: true as const,
+    params: {
+      productId,
+      title,
+      categoryId,
+      isSealed,
+      includeGoogleShopping,
+      limit,
+      tcgMarketPrice,
+      outlierThresholdPct,
+    },
+  };
 }
 
 export async function buildApp(
@@ -81,6 +162,30 @@ export async function buildApp(
       }),
     });
 
+  const adapters: PriceSourceAdapter[] =
+    deps.adapters ?? [
+      createEbaySourceAdapter({
+        client: ebayClient,
+        timeoutMs: config.ebayTimeoutMs,
+      }),
+      createManaPoolAdapter({
+        baseUrl: config.manapoolBaseUrl,
+        timeoutMs: config.manapoolTimeoutMs,
+        email: config.manapoolEmail,
+        accessToken: config.manapoolAccessToken,
+      }),
+      createGoogleShoppingAdapter({
+        apiKey: config.serpapiApiKey,
+        timeoutMs: config.googleShoppingTimeoutMs,
+        resultLimit: config.googleShoppingResultLimit,
+        client: new SerpApiShoppingClient({
+          apiKey: config.serpapiApiKey,
+          baseUrl: config.serpapiBaseUrl,
+          timeoutMs: config.googleShoppingTimeoutMs,
+        }),
+      }),
+    ];
+
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof EbayApiError) {
       const body: ApiErrorResponse = {
@@ -107,45 +212,33 @@ export async function buildApp(
       status: 'ok',
       ebayEnv: config.ebayEnv,
       credentialsConfigured: Boolean(config.ebayClientId && config.ebayClientSecret),
+      sources: {
+        ebay_bin: {
+          configured: Boolean(config.ebayClientId && config.ebayClientSecret),
+          env: config.ebayEnv,
+        },
+        manapool: {
+          configured: true,
+          authenticated: Boolean(config.manapoolEmail && config.manapoolAccessToken),
+        },
+        google_shopping: {
+          provider: config.googleShoppingProvider,
+          configured: Boolean(config.serpapiApiKey),
+        },
+      },
       timestamp: new Date().toISOString(),
     };
   });
 
   app.get<{ Querystring: PricesQueryString }>('/api/prices', async (request, reply) => {
-    const rawProductId = request.query.productId?.trim();
-    const productId = rawProductId ? Number.parseInt(rawProductId, 10) : Number.NaN;
-    if (!Number.isFinite(productId) || productId <= 0) {
-      const body: ApiErrorResponse = {
-        error: {
-          code: 'INVALID_QUERY',
-          message: 'Query parameter "productId" must be a positive integer.',
-        },
-      };
+    const validated = parseValidatedLookupParams(request.query, config.ebayResultLimit);
+    if (!validated.ok) {
+      const body: ApiErrorResponse = { error: validated.error };
       return reply.status(400).send(body);
     }
 
-    const title = request.query.title?.trim() ?? '';
-    if (!title) {
-      const body: ApiErrorResponse = {
-        error: {
-          code: 'INVALID_QUERY',
-          message: 'Query parameter "title" is required and must be non-empty.',
-        },
-      };
-      return reply.status(400).send(body);
-    }
-
-    const isSealed = parseOptionalBoolean(request.query.isSealed);
-    const tcgMarketPrice = parseOptionalPositiveNumber(request.query.tcgMarketPrice);
-    const outlierThresholdPct = parseOptionalThreshold(request.query.outlierThresholdPct);
-
-    const rawLimit = request.query.limit
-      ? Number.parseInt(request.query.limit, 10)
-      : config.ebayResultLimit;
-    const limit =
-      Number.isFinite(rawLimit) && rawLimit > 0
-        ? Math.min(rawLimit, 50)
-        : config.ebayResultLimit;
+    const { productId, title, isSealed, limit, tcgMarketPrice, outlierThresholdPct } =
+      validated.params;
 
     const { productType, language } = classifyProduct(title, isSealed);
     const { effectiveQuery, negativeKeywords } = buildEbayQuery(title, {
@@ -185,6 +278,91 @@ export async function buildApp(
     };
 
     return payload;
+  });
+
+  app.get<{ Querystring: PricesQueryString }>('/api/prices/stream', async (request, reply) => {
+    const validated = parseValidatedLookupParams(request.query, config.ebayResultLimit);
+    if (!validated.ok) {
+      const body: ApiErrorResponse = { error: validated.error };
+      return reply.status(400).send(body);
+    }
+
+    const {
+      productId,
+      title,
+      categoryId,
+      isSealed,
+      includeGoogleShopping,
+      limit,
+      tcgMarketPrice,
+      outlierThresholdPct,
+    } = validated.params;
+
+    const { productType, language } = classifyProduct(title, isSealed);
+    const { effectiveQuery, negativeKeywords } = buildEbayQuery(title, {
+      productType,
+      language,
+    });
+
+    const abortController = new AbortController();
+    const requestOrigin =
+      typeof request.headers.origin === 'string' ? request.headers.origin : undefined;
+
+    reply.hijack();
+    const raw = reply.raw;
+    raw.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+      'Access-Control-Allow-Origin': resolveCorsHeaderValue(config.corsOrigin, requestOrigin),
+    });
+
+    if (typeof raw.flushHeaders === 'function') {
+      raw.flushHeaders();
+    }
+
+    let closed = false;
+    const onClose = () => {
+      if (!closed) {
+        closed = true;
+        abortController.abort();
+      }
+    };
+    request.raw.once('close', onClose);
+    raw.once('close', onClose);
+
+    try {
+      await runMultiSourceStream(
+        adapters,
+        {
+          productId,
+          title,
+          categoryId,
+          isSealed,
+          includeGoogleShopping,
+          limit,
+          productType,
+          language,
+          effectiveQuery,
+          negativeKeywords,
+          tcgMarketPrice,
+          outlierThresholdPct,
+        },
+        (event) => {
+          if (closed || raw.writableEnded || raw.destroyed) return;
+          raw.write(`event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`);
+        },
+        abortController.signal,
+      );
+    } finally {
+      closed = true;
+      request.raw.off('close', onClose);
+      raw.off('close', onClose);
+      if (!raw.writableEnded && !raw.destroyed) {
+        raw.end();
+      }
+    }
   });
 
   return app;

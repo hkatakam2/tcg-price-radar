@@ -1,17 +1,26 @@
 import { normalizeBackendUrl, sanitizeSpreadConfig } from '../shared/pricing';
+import { readSseStream } from '../shared/sse';
 import {
   DEFAULT_BACKEND_URL,
   DEFAULT_EXTENSION_SETTINGS,
   isManageProductUrl,
+  type AggregatedPricesData,
   type ApiErrorResponse,
   type ExtensionMessage,
   type ExtensionSettings,
   type ExtractResponse,
+  type Offer,
+  type OfferSource,
   type PanelState,
-  type PriceLookupResponse,
   type PricesState,
   type ProductContext,
+  type SourceStatusItem,
   type SpreadConfig,
+  type StreamCompleteEvent,
+  type StreamSourceErrorEvent,
+  type StreamSourceResultsEvent,
+  type StreamSourceSkippedEvent,
+  type StreamSourceStartedEvent,
 } from '../shared/types';
 
 const STORAGE_PREFIX = 'tab_context_';
@@ -46,11 +55,13 @@ async function loadSettings(): Promise<ExtensionSettings> {
     const normalized = raw?.backendUrl ? normalizeBackendUrl(raw.backendUrl) : null;
     return {
       backendUrl: normalized ?? DEFAULT_BACKEND_URL,
+      enableGoogleShopping: raw?.enableGoogleShopping === true,
       spread: sanitizeSpreadConfig(raw?.spread),
     };
   } catch {
     return {
       backendUrl: DEFAULT_EXTENSION_SETTINGS.backendUrl,
+      enableGoogleShopping: DEFAULT_EXTENSION_SETTINGS.enableGoogleShopping,
       spread: { ...DEFAULT_EXTENSION_SETTINGS.spread },
     };
   }
@@ -65,8 +76,14 @@ async function saveSettings(
       ? (normalizeBackendUrl(incoming.backendUrl) ?? DEFAULT_BACKEND_URL)
       : previous.backendUrl;
 
+  const enableGoogleShopping =
+    incoming.enableGoogleShopping !== undefined
+      ? incoming.enableGoogleShopping === true
+      : previous.enableGoogleShopping;
+
   const clean: ExtensionSettings = {
     backendUrl: normalized,
+    enableGoogleShopping,
     spread: sanitizeSpreadConfig({
       ...previous.spread,
       ...incoming.spread,
@@ -119,6 +136,24 @@ async function isTabActiveInCurrentWindow(tabId: number): Promise<boolean> {
   return active?.id === tabId;
 }
 
+function upsertSourceStatus(sources: SourceStatusItem[], next: SourceStatusItem): SourceStatusItem[] {
+  const index = sources.findIndex((item) => item.source === next.source);
+  if (index === -1) {
+    return [...sources, next];
+  }
+  const updated = [...sources];
+  updated[index] = next;
+  return updated;
+}
+
+function replaceSourceOffers(
+  offers: Offer[],
+  source: OfferSource,
+  incoming: Offer[],
+): Offer[] {
+  return [...offers.filter((offer) => offer.source !== source), ...incoming];
+}
+
 async function fetchPricesForTab(tabId: number, context: ProductContext): Promise<void> {
   abortTabPriceFetch(tabId);
 
@@ -148,14 +183,37 @@ async function fetchPricesForTab(tabId: number, context: ProductContext): Promis
   const controller = new AbortController();
   tabAbortControllers.set(tabId, controller);
 
-  let nextPrices: PricesState;
+  const emitIfCurrent = async (prices: PricesState) => {
+    if (tabRequestSeq.get(tabId) !== nextSeq) return;
+    tabPrices.set(tabId, prices);
+    if (await isTabActiveInCurrentWindow(tabId)) {
+      broadcastPanelState({ status: 'ready', context, tabId, prices });
+    }
+  };
+
+  let aggregate: AggregatedPricesData = {
+    productId: context.productId,
+    query: title,
+    classification: null,
+    offers: [],
+    sources: [],
+    totalFiltered: 0,
+    totalLatencyMs: null,
+    fetchedAt: new Date().toISOString(),
+    isComplete: false,
+  };
+
   try {
     const settings = await loadSettings();
     const params = new URLSearchParams({
       productId: String(context.productId),
       title,
+      includeGoogleShopping: String(settings.enableGoogleShopping),
       outlierThresholdPct: String(settings.spread.outlierThresholdPct),
     });
+    if (context.categoryId !== null && context.categoryId > 0) {
+      params.set('categoryId', String(context.categoryId));
+    }
     if (context.isSealed !== null) {
       params.set('isSealed', String(context.isSealed));
     }
@@ -163,10 +221,10 @@ async function fetchPricesForTab(tabId: number, context: ProductContext): Promis
       params.set('tcgMarketPrice', String(context.tcgMarketPrice));
     }
 
-    const url = `${settings.backendUrl}/api/prices?${params.toString()}`;
+    const url = `${settings.backendUrl}/api/prices/stream?${params.toString()}`;
     const response = await fetch(url, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'text/event-stream' },
       signal: controller.signal,
     });
 
@@ -180,34 +238,136 @@ async function fetchPricesForTab(tabId: number, context: ProductContext): Promis
       } catch {
         // Keep generic HTTP error message.
       }
-      nextPrices = { status: 'error', code, message };
-    } else {
-      const data = (await response.json()) as PriceLookupResponse;
-      nextPrices = { status: 'loaded', data };
+      await emitIfCurrent({ status: 'error', code, message });
+      return;
+    }
+
+    if (!response.body) {
+      await emitIfCurrent({
+        status: 'error',
+        code: 'STREAM_UNAVAILABLE',
+        message: 'Backend response did not include a readable event stream.',
+      });
+      return;
+    }
+
+    await readSseStream(
+      response.body,
+      (frame) => {
+        if (tabRequestSeq.get(tabId) !== nextSeq) return;
+
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(frame.data);
+        } catch {
+          return;
+        }
+
+        if (frame.event === 'source_started') {
+          const evt = parsed as StreamSourceStartedEvent;
+          aggregate = {
+            ...aggregate,
+            sources: upsertSourceStatus(aggregate.sources, {
+              source: evt.source,
+              label: evt.label,
+              tier: evt.tier,
+              status: 'loading',
+              offerCount: 0,
+              filteredCount: 0,
+              latencyMs: null,
+              message: null,
+            }),
+          };
+          void emitIfCurrent({ status: 'streaming', data: aggregate });
+        } else if (frame.event === 'source_skipped') {
+          const evt = parsed as StreamSourceSkippedEvent;
+          aggregate = {
+            ...aggregate,
+            sources: upsertSourceStatus(aggregate.sources, {
+              source: evt.source,
+              label: evt.label,
+              tier: evt.tier,
+              status: 'skipped',
+              offerCount: 0,
+              filteredCount: 0,
+              latencyMs: evt.latencyMs,
+              message: evt.reason,
+            }),
+          };
+          void emitIfCurrent({ status: 'streaming', data: aggregate });
+        } else if (frame.event === 'source_results') {
+          const evt = parsed as StreamSourceResultsEvent;
+          const nextOffers = replaceSourceOffers(aggregate.offers, evt.source, evt.offers);
+          const nextTotalFiltered = nextOffers.filter((o) => o.filterStatus === 'excluded').length;
+          aggregate = {
+            ...aggregate,
+            offers: nextOffers,
+            totalFiltered: nextTotalFiltered,
+            fetchedAt: evt.fetchedAt,
+            sources: upsertSourceStatus(aggregate.sources, {
+              source: evt.source,
+              label: evt.label,
+              tier: evt.tier,
+              status: evt.acceptedCount > 0 ? 'loaded' : 'empty',
+              offerCount: evt.acceptedCount,
+              filteredCount: evt.filteredCount,
+              latencyMs: evt.latencyMs,
+              message: evt.acceptedCount > 0 ? null : '0 accepted offers',
+              env: evt.env,
+            }),
+          };
+          void emitIfCurrent({ status: 'streaming', data: aggregate });
+        } else if (frame.event === 'source_error') {
+          const evt = parsed as StreamSourceErrorEvent;
+          aggregate = {
+            ...aggregate,
+            sources: upsertSourceStatus(aggregate.sources, {
+              source: evt.source,
+              label: evt.label,
+              tier: evt.tier,
+              status: evt.timedOut ? 'timeout' : 'error',
+              offerCount: 0,
+              filteredCount: 0,
+              latencyMs: evt.latencyMs,
+              message: evt.message,
+            }),
+          };
+          void emitIfCurrent({ status: 'streaming', data: aggregate });
+        } else if (frame.event === 'complete') {
+          const evt = parsed as StreamCompleteEvent;
+          aggregate = {
+            ...aggregate,
+            classification: evt.classification,
+            totalFiltered: evt.totalFiltered,
+            sources: evt.sources,
+            totalLatencyMs: evt.totalLatencyMs,
+            fetchedAt: evt.fetchedAt,
+            isComplete: true,
+          };
+          void emitIfCurrent({ status: 'loaded', data: aggregate });
+        }
+      },
+      controller.signal,
+    );
+
+    if (!aggregate.isComplete && tabRequestSeq.get(tabId) === nextSeq && !controller.signal.aborted) {
+      aggregate = { ...aggregate, isComplete: true };
+      await emitIfCurrent({ status: 'loaded', data: aggregate });
     }
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
       return;
     }
     const settings = await loadSettings();
-    nextPrices = {
+    await emitIfCurrent({
       status: 'error',
       code: 'BACKEND_UNREACHABLE',
       message: `Cannot reach backend at ${settings.backendUrl}. Make sure the server is running or update the URL in Settings.`,
-    };
+    });
   } finally {
     if (tabAbortControllers.get(tabId) === controller) {
       tabAbortControllers.delete(tabId);
     }
-  }
-
-  if (tabRequestSeq.get(tabId) !== nextSeq) {
-    return;
-  }
-
-  tabPrices.set(tabId, nextPrices);
-  if (await isTabActiveInCurrentWindow(tabId)) {
-    broadcastPanelState({ status: 'ready', context, tabId, prices: nextPrices });
   }
 }
 
@@ -359,9 +519,11 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
   if (message.type === 'SAVE_SETTINGS') {
     void (async () => {
       const { previous, saved } = await saveSettings(message.payload);
+      const enabledSerpApi = !previous.enableGoogleShopping && saved.enableGoogleShopping;
       const needsRefetch =
         previous.backendUrl !== saved.backendUrl ||
-        previous.spread.outlierThresholdPct !== saved.spread.outlierThresholdPct;
+        previous.spread.outlierThresholdPct !== saved.spread.outlierThresholdPct ||
+        enabledSerpApi;
 
       sendResponse({ ok: true, settings: saved, refetched: needsRefetch });
 

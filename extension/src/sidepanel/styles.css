@@ -582,9 +582,10 @@ button:disabled {
 
 .offer-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
-  margin-bottom: 2px;
+  gap: 3px 4px;
+  margin-bottom: 3px;
 }
 
 .source-tag {
@@ -593,6 +594,7 @@ button:disabled {
   text-transform: uppercase;
   letter-spacing: 0.03em;
   padding: 1px 5px;
+  white-space: nowrap;
   border-radius: 4px;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
@@ -759,4 +761,192 @@ button:disabled {
 .delta-negative {
   color: var(--danger-text);
   font-weight: 600;
+}
+
+/* Slice 4: Multi-source streaming, SerpApi toggle, pills, stock & confidence badges */
+.header-actions-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-toggle {
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.btn-toggle-off {
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+}
+
+.btn-toggle-off:hover:not(:disabled) {
+  border-color: var(--text-muted);
+  color: var(--text);
+}
+
+.btn-toggle-on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.btn-toggle-on:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.source-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+}
+
+.source-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.source-pill-loading {
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+}
+
+.source-pill-loading .source-pill-dot {
+  animation: pill-pulse 1s ease-in-out infinite;
+}
+
+@keyframes pill-pulse {
+  0%, 100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.source-pill-loaded {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent-text);
+}
+
+.source-pill-empty {
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+}
+
+.source-pill-skipped {
+  background: var(--surface-subtle);
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+.source-pill-error,
+.source-pill-timeout {
+  background: var(--danger-bg);
+  border-color: transparent;
+  color: var(--danger-text);
+}
+
+.source-tag-marketplace {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.source-tag-bigbox {
+  background: rgba(59, 130, 246, 0.14);
+  color: #1d4ed8;
+}
+
+@media (prefers-color-scheme: dark) {
+  .source-tag-bigbox {
+    background: rgba(59, 130, 246, 0.22);
+    color: #93c5fd;
+  }
+}
+
+.source-tag-lgs {
+  background: rgba(139, 92, 246, 0.14);
+  color: #6d28d9;
+}
+
+@media (prefers-color-scheme: dark) {
+  .source-tag-lgs {
+    background: rgba(139, 92, 246, 0.22);
+    color: #c4b5fd;
+  }
+}
+
+.confidence-badge {
+  font-size: 9px;
+  font-weight: 600;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.confidence-badge-catalog {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent-text);
+}
+
+.stock-badge {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.stock-badge-in {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.stock-badge-oos {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.stock-badge-unknown {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.offer-row-oos {
+  opacity: 0.58;
+  background: var(--surface-subtle);
+}
+
+.offer-row-oos .offer-title-link {
+  text-decoration: line-through;
 }

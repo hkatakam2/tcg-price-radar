@@ -15,6 +15,7 @@ import {
   type PanelState,
   type PricesState,
   type ProductContext,
+  type SourceStatusItem,
 } from '../shared/types';
 
 function mustGetEl<T extends HTMLElement>(id: string): T {
@@ -63,9 +64,14 @@ const priceHigh = mustGetEl<HTMLSpanElement>('price-high');
 const extractedAt = mustGetEl<HTMLSpanElement>('extracted-at');
 
 const sourceMetaBadge = mustGetEl<HTMLSpanElement>('source-meta-badge');
+const toggleSerpapiBtn = mustGetEl<HTMLButtonElement>('toggle-serpapi-btn');
 const refreshPricesBtn = mustGetEl<HTMLButtonElement>('refresh-prices-btn');
+const sourcePills = mustGetEl<HTMLDivElement>('source-pills');
 const summaryBar = mustGetEl<HTMLDivElement>('summary-bar');
 const toggleNetSpread = mustGetEl<HTMLInputElement>('toggle-net-spread');
+const toggleOosWrap = mustGetEl<HTMLLabelElement>('toggle-oos-wrap');
+const toggleShowOos = mustGetEl<HTMLInputElement>('toggle-show-oos');
+const toggleOosLabel = mustGetEl<HTMLSpanElement>('toggle-oos-label');
 const toggleFilteredWrap = mustGetEl<HTMLLabelElement>('toggle-filtered-wrap');
 const toggleShowFiltered = mustGetEl<HTMLInputElement>('toggle-show-filtered');
 const toggleFilteredLabel = mustGetEl<HTMLSpanElement>('toggle-filtered-label');
@@ -83,10 +89,12 @@ const pricesFooter = mustGetEl<HTMLDivElement>('prices-footer');
 
 let currentSettings: ExtensionSettings = {
   backendUrl: DEFAULT_EXTENSION_SETTINGS.backendUrl,
+  enableGoogleShopping: DEFAULT_EXTENSION_SETTINGS.enableGoogleShopping,
   spread: { ...DEFAULT_SPREAD_CONFIG },
 };
 let lastPanelState: PanelState | null = null;
 let showFilteredOffers = false;
+let showOutOfStockOffers = false;
 
 function formatMoney(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '—';
@@ -109,8 +117,29 @@ function formatTime(iso: string): string {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+function formatRelativeFreshness(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '—';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 15) return 'just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  return `${diffHr}h ago`;
+}
+
 function formatProductTypeLabel(productType: string): string {
   return productType.replace(/_/g, ' ');
+}
+
+function renderSerpapiToggleButton(): void {
+  const enabled = currentSettings.enableGoogleShopping;
+  toggleSerpapiBtn.textContent = enabled ? 'SerpApi: ON' : 'SerpApi: OFF';
+  toggleSerpapiBtn.className = enabled
+    ? 'btn-toggle btn-toggle-on'
+    : 'btn-toggle btn-toggle-off';
+  toggleSerpapiBtn.setAttribute('aria-pressed', String(enabled));
 }
 
 function setVisibleView(target: 'unsupported' | 'loading' | 'error' | 'ready'): void {
@@ -160,47 +189,152 @@ function readSettingsNumber(input: HTMLInputElement, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+function isOutOfStockOffer(offer: Offer): boolean {
+  return offer.stockStatus === 'out_of_stock' || offer.inStock === false;
+}
+
+function getMerchantLabel(offer: Offer): string {
+  return offer.merchantName?.trim() || offer.sourceLabel;
+}
+
+function getSourceGroupClass(offer: Offer): string {
+  if (offer.sourceGroup === 'big_box') return 'source-tag source-tag-bigbox';
+  if (offer.sourceGroup === 'lgs') return 'source-tag source-tag-lgs';
+  return 'source-tag source-tag-marketplace';
+}
+
+function getConfidenceLabel(offer: Offer): string {
+  switch (offer.matchConfidence) {
+    case 'catalog':
+      return 'Catalog Match';
+    case 'upc':
+      return 'UPC Match';
+    case 'verified':
+      return 'Verified';
+    default:
+      return 'Title Match';
+  }
+}
+
+function renderSourcePills(sources: SourceStatusItem[]): void {
+  sourcePills.replaceChildren();
+  if (sources.length === 0) {
+    sourcePills.classList.add('hidden');
+    return;
+  }
+
+  for (const src of sources) {
+    const pill = document.createElement('span');
+    pill.className = `source-pill source-pill-${src.status}`;
+
+    const dot = document.createElement('span');
+    dot.className = 'source-pill-dot';
+    dot.setAttribute('aria-hidden', 'true');
+
+    const text = document.createElement('span');
+    const latencySuffix = src.latencyMs !== null ? ` · ${src.latencyMs}ms` : '';
+
+    if (src.status === 'loading') {
+      text.textContent = `${src.label}: loading...`;
+    } else if (src.status === 'loaded') {
+      text.textContent = `${src.label}: ${src.offerCount}${latencySuffix}`;
+    } else if (src.status === 'empty') {
+      text.textContent = `${src.label}: 0${latencySuffix}`;
+    } else if (src.status === 'skipped') {
+      const isPaused = src.message?.toLowerCase().includes('paused');
+      text.textContent = isPaused ? `${src.label}: Off` : `${src.label}: N/A`;
+    } else if (src.status === 'timeout') {
+      text.textContent = `${src.label}: timeout`;
+    } else {
+      text.textContent = `${src.label}: error`;
+    }
+
+    if (src.message) {
+      pill.title = src.message;
+    }
+
+    pill.append(dot, text);
+    sourcePills.appendChild(pill);
+  }
+
+  sourcePills.classList.remove('hidden');
+}
+
 function renderOffersTable(offers: Offer[], tcgMarketPrice: number | null): void {
   offersTbody.replaceChildren();
   const { spread } = currentSettings;
   const netMode = spread.showNetSpread;
+  const hasMarket =
+    tcgMarketPrice !== null && Number.isFinite(tcgMarketPrice) && tcgMarketPrice > 0;
   offersDeltaHeader.textContent = netMode ? 'Net Spread' : 'Delta';
 
-  const accepted = offers
+  const evaluatedAccepted = offers
     .filter((offer) => offer.filterStatus !== 'excluded')
     .map((offer) => {
       const outlier = evaluateOutlier(offer.landedPrice, tcgMarketPrice, spread.outlierThresholdPct);
-      return { offer, isOutlier: outlier.isOutlier, outlierReason: outlier.outlierReason };
-    })
+      const netResult = netMode ? computeNetSpread(offer.landedPrice, tcgMarketPrice, spread) : null;
+      const isOos = isOutOfStockOffer(offer);
+      return {
+        offer,
+        isOutlier: outlier.isOutlier,
+        outlierReason: outlier.outlierReason,
+        netResult,
+        isOos,
+      };
+    });
+
+  const inStockNormal = evaluatedAccepted
+    .filter((item) => !item.isOos && !item.isOutlier)
     .sort((a, b) => {
-      if (a.isOutlier !== b.isOutlier) return a.isOutlier ? 1 : -1;
+      if (netMode && hasMarket && a.netResult && b.netResult) {
+        if (a.netResult.netSpread !== b.netResult.netSpread) {
+          return b.netResult.netSpread - a.netResult.netSpread;
+        }
+      }
       if (a.offer.landedPrice !== b.offer.landedPrice) {
         return a.offer.landedPrice - b.offer.landedPrice;
       }
       return a.offer.itemPrice - b.offer.itemPrice;
     });
 
-  const excluded = showFilteredOffers
-    ? offers.filter((offer) => offer.filterStatus === 'excluded')
+  const inStockOutliers = evaluatedAccepted
+    .filter((item) => !item.isOos && item.isOutlier)
+    .sort((a, b) => a.offer.landedPrice - b.offer.landedPrice);
+
+  const outOfStockRows = showOutOfStockOffers
+    ? evaluatedAccepted
+        .filter((item) => item.isOos)
+        .sort((a, b) => a.offer.landedPrice - b.offer.landedPrice)
+    : [];
+
+  const excludedRows = showFilteredOffers
+    ? offers
+        .filter((offer) => offer.filterStatus === 'excluded')
+        .map((offer) => ({
+          offer,
+          isOutlier: false,
+          outlierReason: null,
+          netResult: null,
+          isOos: isOutOfStockOffer(offer),
+          isExcluded: true,
+        }))
     : [];
 
   const rowsToRender = [
-    ...accepted.map((item) => ({ ...item, isExcluded: false })),
-    ...excluded.map((offer) => ({
-      offer,
-      isOutlier: false,
-      outlierReason: null,
-      isExcluded: true,
-    })),
+    ...inStockNormal.map((item) => ({ ...item, isExcluded: false })),
+    ...inStockOutliers.map((item) => ({ ...item, isExcluded: false })),
+    ...outOfStockRows.map((item) => ({ ...item, isExcluded: false })),
+    ...excludedRows,
   ];
 
-  for (const { offer, isOutlier, outlierReason, isExcluded } of rowsToRender) {
+  for (const { offer, isOutlier, outlierReason, netResult, isOos, isExcluded } of rowsToRender) {
     const row = document.createElement('tr');
-    const netResult = netMode ? computeNetSpread(offer.landedPrice, tcgMarketPrice, spread) : null;
     const rawDelta = !netMode ? computeDelta(offer.landedPrice, tcgMarketPrice) : null;
 
     if (isExcluded) {
       row.classList.add('offer-row-excluded');
+    } else if (isOos) {
+      row.classList.add('offer-row-oos');
     } else if (isOutlier) {
       row.classList.add('offer-row-outlier');
     } else if (netMode ? netResult?.meetsTarget : rawDelta?.isCheaper) {
@@ -214,9 +348,17 @@ function renderOffersTable(offers: Offer[], tcgMarketPrice: number | null): void
     const metaLine = document.createElement('div');
     metaLine.className = 'offer-meta';
     const sourceBadge = document.createElement('span');
-    sourceBadge.className = 'source-tag';
-    sourceBadge.textContent = offer.sourceLabel;
+    sourceBadge.className = getSourceGroupClass(offer);
+    sourceBadge.textContent = getMerchantLabel(offer);
     metaLine.appendChild(sourceBadge);
+
+    const confBadge = document.createElement('span');
+    confBadge.className =
+      offer.matchConfidence === 'catalog' || offer.matchConfidence === 'upc'
+        ? 'confidence-badge confidence-badge-catalog'
+        : 'confidence-badge';
+    confBadge.textContent = getConfidenceLabel(offer);
+    metaLine.appendChild(confBadge);
 
     if (isExcluded) {
       const excludedBadge = document.createElement('span');
@@ -224,12 +366,27 @@ function renderOffersTable(offers: Offer[], tcgMarketPrice: number | null): void
       excludedBadge.textContent = 'Excluded';
       if (offer.excludeReason) excludedBadge.title = offer.excludeReason;
       metaLine.appendChild(excludedBadge);
+    } else if (isOos) {
+      const stockBadge = document.createElement('span');
+      stockBadge.className = 'stock-badge stock-badge-oos';
+      stockBadge.textContent = 'Out of Stock';
+      metaLine.appendChild(stockBadge);
     } else if (isOutlier) {
       const outlierBadge = document.createElement('span');
       outlierBadge.className = 'outlier-badge';
       outlierBadge.textContent = 'Verify: Outlier';
       if (outlierReason) outlierBadge.title = outlierReason;
       metaLine.appendChild(outlierBadge);
+    } else if (offer.stockStatus === 'in_stock') {
+      const stockBadge = document.createElement('span');
+      stockBadge.className = 'stock-badge stock-badge-in';
+      stockBadge.textContent = 'In Stock';
+      metaLine.appendChild(stockBadge);
+    } else if (offer.stockStatus === 'unknown') {
+      const stockBadge = document.createElement('span');
+      stockBadge.className = 'stock-badge stock-badge-unknown';
+      stockBadge.textContent = 'Check Stock';
+      metaLine.appendChild(stockBadge);
     } else if (offer.condition) {
       const cond = document.createElement('span');
       cond.className = 'offer-cond';
@@ -278,7 +435,7 @@ function renderOffersTable(offers: Offer[], tcgMarketPrice: number | null): void
     // Delta / Net Spread column
     const deltaCell = document.createElement('td');
     deltaCell.className = 'col-num';
-    if (isExcluded) {
+    if (isExcluded || isOos) {
       deltaCell.textContent = '—';
       deltaCell.classList.add('offer-sub');
     } else if (netMode) {
@@ -289,7 +446,9 @@ function renderOffersTable(offers: Offer[], tcgMarketPrice: number | null): void
         deltaMain.title = `TCG Net Payout ${formatMoney(netResult.tcgNetPayout)} − Landed ${formatMoney(netResult.sourceLandedWithTax)}`;
 
         const deltaSub = document.createElement('div');
-        deltaSub.className = netResult.isProfitable ? 'offer-sub delta-cheaper' : 'offer-sub delta-negative';
+        deltaSub.className = netResult.isProfitable
+          ? 'offer-sub delta-cheaper'
+          : 'offer-sub delta-negative';
         deltaSub.textContent = formatSignedPercent(netResult.netSpreadPct);
         deltaCell.append(deltaMain, deltaSub);
       } else {
@@ -321,11 +480,14 @@ function renderPrices(prices: PricesState, tcgMarketPrice: number | null): void 
   offersTable.classList.add('hidden');
   pricesFooter.classList.add('hidden');
   sourceMetaBadge.classList.add('hidden');
+  sourcePills.classList.add('hidden');
   summaryBar.classList.add('hidden');
   marketMissingNotice.classList.add('hidden');
 
-  refreshPricesBtn.disabled = prices.status === 'loading';
-  refreshPricesBtn.textContent = prices.status === 'loading' ? 'Loading...' : 'Refresh';
+  renderSerpapiToggleButton();
+  const isBusy = prices.status === 'loading' || prices.status === 'streaming';
+  refreshPricesBtn.disabled = isBusy;
+  refreshPricesBtn.textContent = isBusy ? 'Loading...' : 'Refresh';
 
   if (prices.status === 'idle' || prices.status === 'loading') {
     pricesLoading.classList.remove('hidden');
@@ -340,22 +502,33 @@ function renderPrices(prices: PricesState, tcgMarketPrice: number | null): void 
   }
 
   const { data } = prices;
-  const modeLabel =
-    data.source.env === 'sandbox' ? 'eBay BIN · Sandbox' : 'eBay BIN · Live';
-  sourceMetaBadge.textContent = modeLabel;
-  sourceMetaBadge.className =
-    data.source.env === 'sandbox'
-      ? 'slice-badge badge-sandbox'
-      : 'slice-badge badge-live';
+  const isStreaming = prices.status === 'streaming';
+  renderSourcePills(data.sources);
+
+  const activeSources = data.sources.filter(
+    (s) => s.status === 'loaded' || s.status === 'empty' || s.status === 'loading',
+  );
+  const badgeText = isStreaming
+    ? 'Live · Streaming'
+    : `${activeSources.length} source${activeSources.length === 1 ? '' : 's'} · Live`;
+  sourceMetaBadge.textContent = badgeText;
+  sourceMetaBadge.className = 'slice-badge badge-live';
   sourceMetaBadge.classList.remove('hidden');
 
-  const filteredCount =
-    typeof data.filteredCount === 'number'
-      ? data.filteredCount
-      : data.offers.filter((o) => o.filterStatus === 'excluded').length;
-  const acceptedCount = data.offers.filter((o) => o.filterStatus !== 'excluded').length;
+  const acceptedAll = data.offers.filter((o) => o.filterStatus !== 'excluded');
+  const oosCount = acceptedAll.filter((o) => isOutOfStockOffer(o)).length;
+  const inStockCount = acceptedAll.length - oosCount;
+  const filteredCount = data.offers.filter((o) => o.filterStatus === 'excluded').length;
 
   toggleNetSpread.checked = currentSettings.spread.showNetSpread;
+  toggleShowOos.checked = showOutOfStockOffers;
+  if (oosCount > 0) {
+    toggleOosLabel.textContent = `Show Out of Stock (${oosCount})`;
+    toggleOosWrap.classList.remove('hidden');
+  } else {
+    toggleOosWrap.classList.add('hidden');
+  }
+
   toggleShowFiltered.checked = showFilteredOffers;
   if (filteredCount > 0) {
     toggleFilteredLabel.textContent = `Show filtered (${filteredCount})`;
@@ -369,9 +542,14 @@ function renderPrices(prices: PricesState, tcgMarketPrice: number | null): void 
     marketMissingNotice.classList.remove('hidden');
   }
 
-  const hasVisibleRows = acceptedCount > 0 || (showFilteredOffers && filteredCount > 0);
+  const hasVisibleRows =
+    inStockCount > 0 || (showOutOfStockOffers && oosCount > 0) || (showFilteredOffers && filteredCount > 0);
   if (!hasVisibleRows) {
-    pricesEmpty.classList.remove('hidden');
+    if (isStreaming) {
+      pricesLoading.classList.remove('hidden');
+    } else {
+      pricesEmpty.classList.remove('hidden');
+    }
   } else {
     renderOffersTable(data.offers, tcgMarketPrice);
     offersTable.classList.remove('hidden');
@@ -380,8 +558,11 @@ function renderPrices(prices: PricesState, tcgMarketPrice: number | null): void 
   const typeLabel = data.classification?.productType
     ? ` · ${formatProductTypeLabel(data.classification.productType)}`
     : '';
+  const oosText = oosCount > 0 ? ` · ${oosCount} OOS` : '';
   const filteredText = filteredCount > 0 ? ` · ${filteredCount} filtered` : '';
-  pricesFooter.textContent = `${acceptedCount} offer${acceptedCount === 1 ? '' : 's'}${filteredText}${typeLabel} · ${data.source.latencyMs}ms · Updated ${formatTime(data.fetchedAt)}`;
+  const latencyText = data.totalLatencyMs !== null ? ` · ${data.totalLatencyMs}ms` : '';
+  const freshness = isStreaming ? 'streaming...' : `Updated ${formatRelativeFreshness(data.fetchedAt)}`;
+  pricesFooter.textContent = `${inStockCount} in-stock offer${inStockCount === 1 ? '' : 's'}${oosText}${filteredText}${typeLabel}${latencyText} · ${freshness}`;
   pricesFooter.classList.remove('hidden');
 }
 
@@ -500,16 +681,19 @@ async function loadSettings(): Promise<void> {
     if (settings) {
       currentSettings = {
         backendUrl: settings.backendUrl ?? DEFAULT_BACKEND_URL,
+        enableGoogleShopping: settings.enableGoogleShopping === true,
         spread: sanitizeSpreadConfig(settings.spread),
       };
     }
   } catch {
     currentSettings = {
       backendUrl: DEFAULT_EXTENSION_SETTINGS.backendUrl,
+      enableGoogleShopping: DEFAULT_EXTENSION_SETTINGS.enableGoogleShopping,
       spread: { ...DEFAULT_SPREAD_CONFIG },
     };
   }
   populateSettingsInputs(currentSettings);
+  renderSerpapiToggleButton();
   reRenderCurrentPrices();
 }
 
@@ -529,6 +713,7 @@ async function persistSettings(
       type: 'SAVE_SETTINGS',
       payload: {
         backendUrl: normalized,
+        enableGoogleShopping: next.enableGoogleShopping === true,
         spread: sanitizeSpreadConfig(next.spread),
       },
     } satisfies ExtensionMessage)) as
@@ -538,9 +723,11 @@ async function persistSettings(
     if (response?.ok) {
       currentSettings = {
         backendUrl: response.settings?.backendUrl ?? normalized,
+        enableGoogleShopping: response.settings?.enableGoogleShopping === true,
         spread: sanitizeSpreadConfig(response.settings?.spread ?? next.spread),
       };
       populateSettingsInputs(currentSettings);
+      renderSerpapiToggleButton();
       reRenderCurrentPrices();
       showSettingsFeedback(
         response.refetched ? `${feedbackPrefix}. Refreshing prices...` : `${feedbackPrefix}.`,
@@ -624,6 +811,7 @@ settingsBtn.addEventListener('click', () => {
 settingsSaveBtn.addEventListener('click', () => {
   void persistSettings({
     backendUrl: backendUrlInput.value,
+    enableGoogleShopping: currentSettings.enableGoogleShopping,
     spread: {
       ...currentSettings.spread,
       tcgFeePct: readSettingsNumber(cfgTcgFee, DEFAULT_SPREAD_CONFIG.tcgFeePct),
@@ -642,10 +830,24 @@ settingsResetBtn.addEventListener('click', () => {
   void persistSettings(
     {
       backendUrl: DEFAULT_EXTENSION_SETTINGS.backendUrl,
+      enableGoogleShopping: DEFAULT_EXTENSION_SETTINGS.enableGoogleShopping,
       spread: { ...DEFAULT_SPREAD_CONFIG },
     },
     'Reset to defaults',
   );
+});
+
+toggleSerpapiBtn.addEventListener('click', () => {
+  const nextEnabled = !currentSettings.enableGoogleShopping;
+  currentSettings = {
+    ...currentSettings,
+    enableGoogleShopping: nextEnabled,
+  };
+  renderSerpapiToggleButton();
+  void chrome.runtime.sendMessage({
+    type: 'SAVE_SETTINGS',
+    payload: { enableGoogleShopping: nextEnabled },
+  } satisfies ExtensionMessage);
 });
 
 toggleNetSpread.addEventListener('change', () => {
@@ -661,6 +863,11 @@ toggleNetSpread.addEventListener('change', () => {
     type: 'SAVE_SETTINGS',
     payload: { spread: { showNetSpread: toggleNetSpread.checked } },
   } satisfies ExtensionMessage);
+});
+
+toggleShowOos.addEventListener('change', () => {
+  showOutOfStockOffers = toggleShowOos.checked;
+  reRenderCurrentPrices();
 });
 
 toggleShowFiltered.addEventListener('change', () => {
