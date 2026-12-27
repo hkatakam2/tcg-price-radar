@@ -18,21 +18,15 @@ Thin **Node.js / TypeScript** HTTP API (Fastify) that keeps marketplace API cred
 3. Configure eBay credentials in `.env`:
    - **Sandbox (default):**
      ```env
-     EBAY_MODE=live
      EBAY_ENV=sandbox
      EBAY_CLIENT_ID=<your-sandbox-app-id>
      EBAY_CLIENT_SECRET=<your-sandbox-cert-id>
      ```
    - **Production:**
      ```env
-     EBAY_MODE=live
      EBAY_ENV=production
      EBAY_CLIENT_ID=<your-prod-app-id>
      EBAY_CLIENT_SECRET=<your-prod-cert-id>
-     ```
-   - **Offline UI / fixture mode** (runs real normalization & sorting against raw eBay JSON fixture):
-     ```env
-     EBAY_MODE=mock
      ```
 
 4. Run in development mode:

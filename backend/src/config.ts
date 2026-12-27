@@ -1,6 +1,5 @@
 import 'dotenv/config';
 
-export type EbayMode = 'live' | 'mock';
 export type EbayEnv = 'sandbox' | 'production';
 
 export interface AppConfig {
@@ -8,7 +7,6 @@ export interface AppConfig {
   host: string;
   nodeEnv: string;
   corsOrigin: string;
-  ebayMode: EbayMode;
   ebayEnv: EbayEnv;
   ebayClientId: string;
   ebayClientSecret: string;
@@ -30,7 +28,6 @@ export function getEbayBaseUrl(ebayEnv: EbayEnv): string {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
-  const ebayMode: EbayMode = env.EBAY_MODE?.toLowerCase() === 'mock' ? 'mock' : 'live';
   const ebayEnv: EbayEnv =
     env.EBAY_ENV?.toLowerCase() === 'production' ? 'production' : 'sandbox';
 
@@ -39,7 +36,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     host: env.HOST?.trim() || '0.0.0.0',
     nodeEnv: env.NODE_ENV?.trim() || 'development',
     corsOrigin: env.CORS_ORIGIN?.trim() || '*',
-    ebayMode,
     ebayEnv,
     ebayClientId: env.EBAY_CLIENT_ID?.trim() ?? '',
     ebayClientSecret: env.EBAY_CLIENT_SECRET?.trim() ?? '',

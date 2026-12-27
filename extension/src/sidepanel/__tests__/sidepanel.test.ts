@@ -49,7 +49,6 @@ function makeReadyState(tcgMarketPrice: number | null): PanelState {
         source: {
           id: 'ebay_bin',
           label: 'eBay BIN',
-          mode: 'live',
           env: 'production',
           totalReturned: 3,
           latencyMs: 320,

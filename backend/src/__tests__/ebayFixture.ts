@@ -1,4 +1,4 @@
-import type { EbaySearchResponse } from './normalizer.js';
+import type { EbaySearchResponse } from '../ebay/normalizer.js';
 
 function stripNegativeTokens(query: string): string {
   return query
@@ -8,9 +8,8 @@ function stripNegativeTokens(query: string): string {
 }
 
 /**
- * Raw eBay Browse API JSON fixture used only when EBAY_MODE=mock.
- * Feeds directly through normalizeEbaySearchResponse() and applyGuardrails()
- * so all filtering, shipping handling, outlier flagging, and sorting run the real code path.
+ * Test-only raw eBay Browse API JSON fixture used by unit tests so normalization,
+ * shipping handling, outlier flagging, and sorting run the real code path offline.
  */
 export function buildMockEbayResponse(query: string): EbaySearchResponse {
   const safeTitle = stripNegativeTokens(query) || 'Trading Card Game Sealed Product';

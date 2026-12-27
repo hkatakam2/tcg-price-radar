@@ -78,7 +78,6 @@ export interface LookupClassification {
 export interface SourceMeta {
   id: OfferSource;
   label: string;
-  mode: 'live' | 'mock';
   env: 'sandbox' | 'production';
   totalReturned: number;
   latencyMs: number;

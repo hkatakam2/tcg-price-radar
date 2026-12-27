@@ -51,7 +51,7 @@ export class EbayAuthClient {
     if (!this.clientId || !this.clientSecret) {
       throw new EbayApiError(
         'MISSING_CREDENTIALS',
-        'eBay API credentials are missing. Set EBAY_CLIENT_ID and EBAY_CLIENT_SECRET in backend/.env or switch EBAY_MODE=mock.',
+        'eBay API credentials are missing. Set EBAY_CLIENT_ID and EBAY_CLIENT_SECRET in backend/.env.',
         503,
       );
     }
