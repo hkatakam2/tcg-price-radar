@@ -60,7 +60,34 @@ describe('Backend HTTP API', () => {
     expect(missingTitle.json().error.code).toBe('INVALID_QUERY');
   });
 
-  it('returns normalized sorted offers in mock mode', async () => {
+  it('returns classified, filtered, and outlier-flagged offers in mock mode', async () => {
+    app = await buildApp(makeConfig({ ebayMode: 'mock' }));
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/prices?productId=238746&title=Modern+Horizons+2+Set+Booster+Box&isSealed=true&tcgMarketPrice=150',
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as PriceLookupResponse;
+    expect(body.productId).toBe(238746);
+    expect(body.source.id).toBe('ebay_bin');
+    expect(body.source.mode).toBe('mock');
+    expect(body.classification.productType).toBe('set_booster_box');
+    expect(body.classification.language).toBe('en');
+    expect(body.filteredCount).toBe(4);
+
+    const accepted = body.offers.filter((o) => o.filterStatus === 'accepted');
+    const excluded = body.offers.filter((o) => o.filterStatus === 'excluded');
+    expect(accepted).toHaveLength(4);
+    expect(excluded).toHaveLength(4);
+
+    // Non-outliers come first, followed by the $45.00 outlier (< 40% of $150).
+    expect(accepted.map((o) => o.landedPrice)).toEqual([112.99, 117.45, 119.0, 45.0]);
+    expect(accepted[3]?.isOutlier).toBe(true);
+    expect(accepted[3]?.outlierReason).toContain('30%');
+  });
+
+  it('skips outlier flagging when tcgMarketPrice is omitted', async () => {
     app = await buildApp(makeConfig({ ebayMode: 'mock' }));
 
     const response = await app.inject({
@@ -69,11 +96,23 @@ describe('Backend HTTP API', () => {
     });
     expect(response.statusCode).toBe(200);
     const body = response.json() as PriceLookupResponse;
-    expect(body.productId).toBe(238746);
-    expect(body.source.id).toBe('ebay_bin');
-    expect(body.source.mode).toBe('mock');
-    expect(body.offers.length).toBeGreaterThan(0);
-    expect(body.offers[0]!.landedPrice).toBeLessThanOrEqual(body.offers[1]!.landedPrice);
+    const accepted = body.offers.filter((o) => o.filterStatus === 'accepted');
+    expect(accepted.every((o) => !o.isOutlier)).toBe(true);
+  });
+
+  it('preserves Japanese listings when source title is Japanese', async () => {
+    app = await buildApp(makeConfig({ ebayMode: 'mock' }));
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/prices?productId=999999&title=Modern+Horizons+2+Japanese+Set+Booster+Box&isSealed=true&tcgMarketPrice=150',
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as PriceLookupResponse;
+    expect(body.classification.language).toBe('ja');
+    expect(body.classification.negativeKeywords).not.toContain('-japanese');
+    expect(body.classification.negativeKeywords).not.toContain('-jp');
+    expect(body.filteredCount).toBe(3);
   });
 
   it('returns structured 503 error in live mode when credentials are missing', async () => {

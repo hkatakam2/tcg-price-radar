@@ -16,7 +16,7 @@
         </div>
       </div>
       <div class="header-actions">
-        <button id="settings-btn" class="btn-icon" type="button" title="Backend settings" aria-expanded="false" aria-controls="settings-panel">
+        <button id="settings-btn" class="btn-icon" type="button" title="Settings & Fee Assumptions" aria-expanded="false" aria-controls="settings-panel">
           ⚙
         </button>
         <button id="refresh-btn" class="btn-secondary" type="button" title="Re-read the active TCGplayer page">
@@ -25,7 +25,7 @@
       </div>
     </header>
 
-    <section id="settings-panel" class="settings-panel hidden" aria-label="Backend settings">
+    <section id="settings-panel" class="settings-panel hidden" aria-label="Extension settings">
       <div class="section-label">Backend API URL</div>
       <div class="settings-row">
         <input
@@ -36,6 +36,45 @@
           autocomplete="off"
           spellcheck="false"
         />
+      </div>
+
+      <div class="section-label settings-section-gap">Net Spread & Guardrail Assumptions</div>
+      <div class="settings-grid">
+        <label class="field-item">
+          <span class="field-label">TCG Fee (%)</span>
+          <input id="cfg-tcg-fee" class="text-input" type="number" step="0.05" min="0" max="50" />
+        </label>
+        <label class="field-item">
+          <span class="field-label">Pay Fee (%)</span>
+          <input id="cfg-pay-fee" class="text-input" type="number" step="0.1" min="0" max="20" />
+        </label>
+        <label class="field-item">
+          <span class="field-label">Pay Fixed ($)</span>
+          <input id="cfg-pay-fixed" class="text-input" type="number" step="0.05" min="0" max="20" />
+        </label>
+        <label class="field-item">
+          <span class="field-label">Outbound Ship ($)</span>
+          <input id="cfg-outbound-ship" class="text-input" type="number" step="0.5" min="0" max="200" />
+        </label>
+        <label class="field-item">
+          <span class="field-label">Buyer Tax (%)</span>
+          <input id="cfg-buyer-tax" class="text-input" type="number" step="0.25" min="0" max="25" />
+        </label>
+        <label class="field-item">
+          <span class="field-label">Outlier (&lt; % Mkt)</span>
+          <input id="cfg-outlier-pct" class="text-input" type="number" step="1" min="1" max="99" />
+        </label>
+        <label class="field-item">
+          <span class="field-label">Target Min ($)</span>
+          <input id="cfg-min-dollars" class="text-input" type="number" step="1" />
+        </label>
+        <label class="field-item">
+          <span class="field-label">Target Min (%)</span>
+          <input id="cfg-min-pct" class="text-input" type="number" step="1" />
+        </label>
+      </div>
+
+      <div class="settings-actions">
         <button id="settings-save-btn" class="btn-primary" type="button">Save</button>
         <button id="settings-reset-btn" class="btn-secondary" type="button">Reset</button>
       </div>
@@ -119,6 +158,21 @@
             </button>
           </div>
 
+          <div id="summary-bar" class="summary-bar hidden">
+            <label class="toggle-label">
+              <input id="toggle-net-spread" type="checkbox" />
+              <span>Show Net Spread (after TCG fees)</span>
+            </label>
+            <label id="toggle-filtered-wrap" class="toggle-label hidden">
+              <input id="toggle-show-filtered" type="checkbox" />
+              <span id="toggle-filtered-label">Show filtered (0)</span>
+            </label>
+          </div>
+
+          <div id="market-missing-notice" class="neutral-notice hidden" role="status">
+            TCG Market price unavailable — outlier &amp; spread math paused.
+          </div>
+
           <div id="prices-loading" class="inline-state hidden" aria-live="polite">
             <div class="spinner spinner-sm" aria-hidden="true"></div>
             <span class="muted-inline">Fetching eBay Buy It Now offers...</span>
@@ -133,8 +187,8 @@
           </div>
 
           <div id="prices-empty" class="inline-state hidden">
-            <p class="empty-title">No Buy It Now offers found</p>
-            <p class="empty-sub">No matching New fixed-price eBay listings were returned.</p>
+            <p class="empty-title">No matching Buy It Now offers</p>
+            <p class="empty-sub">No accepted New fixed-price eBay listings remained after guardrails.</p>
           </div>
 
           <table id="offers-table" class="offers-table hidden" aria-label="External marketplace offers">
@@ -142,7 +196,7 @@
               <tr>
                 <th>Listing</th>
                 <th>Landed</th>
-                <th>Delta</th>
+                <th id="offers-delta-header">Delta</th>
               </tr>
             </thead>
             <tbody id="offers-tbody"></tbody>
