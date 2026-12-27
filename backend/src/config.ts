@@ -22,6 +22,7 @@ export interface AppConfig {
   serpapiBaseUrl: string;
   googleShoppingTimeoutMs: number;
   googleShoppingResultLimit: number;
+  databaseUrl: string;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
@@ -63,5 +64,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       parsePositiveInt(env.GOOGLE_SHOPPING_RESULT_LIMIT, 15),
       40,
     ),
+    databaseUrl: env.DATABASE_URL?.trim() ?? '',
   };
 }

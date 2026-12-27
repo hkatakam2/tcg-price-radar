@@ -1,6 +1,7 @@
 import { isTimeoutError } from '../ebay/auth.js';
 import { EbayApiError } from '../ebay/errors.js';
 import { applyGuardrails } from '../guardrails/filterPipeline.js';
+import type { AutoEnrichmentPatch, ProductMapping } from '../mappings/types.js';
 import type { SourceStatusItem } from '../types.js';
 import {
   SourceAdapterError,
@@ -32,11 +33,20 @@ export async function runMultiSourceStream(
   ctx: AdapterLookupContext,
   onEvent: (event: StreamEvent) => void,
   externalSignal: AbortSignal,
+  onEnrichment?: (patch: AutoEnrichmentPatch) => Promise<ProductMapping | null>,
 ): Promise<void> {
   const overallStart = Date.now();
   const statuses: SourceStatusItem[] = new Array(adapters.length);
   let totalOffers = 0;
   let totalFiltered = 0;
+  let latestMapping: ProductMapping | null = ctx.mapping ?? null;
+
+  if (latestMapping && !externalSignal.aborted) {
+    onEvent({
+      event: 'mapping_resolved',
+      data: { mapping: latestMapping },
+    });
+  }
 
   const tasks = adapters.map(async (adapter, index) => {
     if (externalSignal.aborted) {
@@ -96,6 +106,17 @@ export async function runMultiSourceStream(
     try {
       const result = await adapter.fetchOffers(ctx, combinedSignal);
       if (externalSignal.aborted) return;
+
+      if (result.enrichment && onEnrichment) {
+        try {
+          const updatedMapping = await onEnrichment(result.enrichment);
+          if (updatedMapping) {
+            latestMapping = updatedMapping;
+          }
+        } catch {
+          // Best-effort enrichment should never fail the price stream.
+        }
+      }
 
       const latencyMs = Date.now() - startedAtMs;
       const evaluated = applyGuardrails(result.offers, {
@@ -193,6 +214,7 @@ export async function runMultiSourceStream(
         effectiveQuery: ctx.effectiveQuery,
         negativeKeywords: ctx.negativeKeywords,
       },
+      mapping: latestMapping,
       totalOffers,
       totalFiltered,
       sources: statuses.filter(Boolean),

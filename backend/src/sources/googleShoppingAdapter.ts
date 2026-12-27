@@ -1,4 +1,9 @@
 import { isTimeoutError } from '../ebay/auth.js';
+import {
+  extractAsinFromUrl,
+  extractValidGtinFromText,
+  urlsMatch,
+} from '../mappings/enrichment.js';
 import type { Offer, SourceGroup, StockStatus } from '../types.js';
 import {
   SourceAdapterError,
@@ -330,13 +335,53 @@ export function createGoogleShoppingAdapter(
 
     async fetchOffers(ctx: AdapterLookupContext, signal: AbortSignal): Promise<AdapterFetchResult> {
       const fetchedAt = new Date().toISOString();
-      const rawItems = await options.client.search(ctx.title, options.resultLimit, signal);
-      const offers = normalizeGoogleShoppingItems(rawItems, fetchedAt);
+      const upc = ctx.mapping?.upc?.trim() || undefined;
+
+      let rawItems = upc
+        ? await options.client.search(upc, options.resultLimit, signal)
+        : await options.client.search(ctx.title, options.resultLimit, signal);
+      let usedUpcQuery = Boolean(upc);
+
+      if (upc && rawItems.length === 0) {
+        rawItems = await options.client.search(ctx.title, options.resultLimit, signal);
+        usedUpcQuery = false;
+      }
+
+      const discoveredUpc =
+        rawItems
+          .map((item) =>
+            extractValidGtinFromText([item.title, item.snippet, ...(item.extensions ?? [])].join(' ')),
+          )
+          .find((val): val is string => Boolean(val)) ?? null;
+
+      const verifiedUrls = ctx.mapping?.verifiedUrls;
+      const mappedAsin = ctx.mapping?.asin?.trim().toUpperCase() || null;
+      const allVerifiedUrls = [
+        verifiedUrls?.bestbuy,
+        verifiedUrls?.walmart,
+        verifiedUrls?.amazon,
+        ...(verifiedUrls?.lgs ?? []),
+      ].filter((u): u is string => Boolean(u));
+
+      const offers = normalizeGoogleShoppingItems(rawItems, fetchedAt).map((offer) => {
+        const matchesVerifiedUrl = allVerifiedUrls.some((target) => urlsMatch(offer.url, target));
+        const offerAsin = extractAsinFromUrl(offer.url);
+        const matchesAsin = Boolean(mappedAsin && offerAsin && offerAsin === mappedAsin);
+
+        if (matchesVerifiedUrl || matchesAsin) {
+          return { ...offer, matchConfidence: 'verified' as const };
+        }
+        if (usedUpcQuery) {
+          return { ...offer, matchConfidence: 'upc' as const };
+        }
+        return offer;
+      });
 
       return {
         offers,
         fetchedAt,
         env: 'production',
+        enrichment: discoveredUpc ? { upc: discoveredUpc } : undefined,
       };
     },
   };

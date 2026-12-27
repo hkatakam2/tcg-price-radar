@@ -14,9 +14,11 @@ import {
   type PanelState,
   type PricesState,
   type ProductContext,
+  type ProductMapping,
   type SourceStatusItem,
   type SpreadConfig,
   type StreamCompleteEvent,
+  type StreamMappingResolvedEvent,
   type StreamSourceErrorEvent,
   type StreamSourceResultsEvent,
   type StreamSourceSkippedEvent,
@@ -195,6 +197,7 @@ async function fetchPricesForTab(tabId: number, context: ProductContext): Promis
     productId: context.productId,
     query: title,
     classification: null,
+    mapping: null,
     offers: [],
     sources: [],
     totalFiltered: 0,
@@ -263,7 +266,14 @@ async function fetchPricesForTab(tabId: number, context: ProductContext): Promis
           return;
         }
 
-        if (frame.event === 'source_started') {
+        if (frame.event === 'mapping_resolved') {
+          const evt = parsed as StreamMappingResolvedEvent;
+          aggregate = {
+            ...aggregate,
+            mapping: evt.mapping,
+          };
+          void emitIfCurrent({ status: 'streaming', data: aggregate });
+        } else if (frame.event === 'source_started') {
           const evt = parsed as StreamSourceStartedEvent;
           aggregate = {
             ...aggregate,
@@ -338,6 +348,7 @@ async function fetchPricesForTab(tabId: number, context: ProductContext): Promis
           aggregate = {
             ...aggregate,
             classification: evt.classification,
+            mapping: evt.mapping ?? aggregate.mapping,
             totalFiltered: evt.totalFiltered,
             sources: evt.sources,
             totalLatencyMs: evt.totalLatencyMs,
@@ -535,6 +546,105 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
             void fetchPricesForTab(active.id, context);
           }
         }
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'GET_MAPPING') {
+    void (async () => {
+      try {
+        const settings = await loadSettings();
+        const res = await fetch(
+          `${settings.backendUrl}/api/products/${encodeURIComponent(String(message.productId))}/mapping`,
+        );
+        if (res.status === 404) {
+          sendResponse({ ok: true, mapping: null });
+          return;
+        }
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as Partial<ApiErrorResponse>;
+          sendResponse({
+            ok: false,
+            message: body.error?.message ?? `HTTP ${res.status} fetching mapping.`,
+          });
+          return;
+        }
+        const data = (await res.json()) as { mapping: ProductMapping };
+        sendResponse({ ok: true, mapping: data.mapping });
+      } catch {
+        sendResponse({ ok: false, message: 'Failed to reach backend for product mapping.' });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'SAVE_MAPPING') {
+    void (async () => {
+      try {
+        const settings = await loadSettings();
+        const res = await fetch(
+          `${settings.backendUrl}/api/products/${encodeURIComponent(String(message.productId))}/mapping`,
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(message.patch),
+          },
+        );
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as Partial<ApiErrorResponse>;
+          sendResponse({
+            ok: false,
+            message: body.error?.message ?? `HTTP ${res.status} saving mapping.`,
+            fieldErrors: body.error?.fieldErrors,
+          });
+          return;
+        }
+        const data = (await res.json()) as { mapping: ProductMapping };
+        sendResponse({ ok: true, mapping: data.mapping });
+
+        const active = await getActiveTab();
+        if (active?.id) {
+          const context = await getTabContext(active.id);
+          if (context && context.productId === message.productId) {
+            void fetchPricesForTab(active.id, context);
+          }
+        }
+      } catch {
+        sendResponse({ ok: false, message: 'Failed to reach backend while saving mapping.' });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'RESET_MAPPING_FIELD') {
+    void (async () => {
+      try {
+        const settings = await loadSettings();
+        const res = await fetch(
+          `${settings.backendUrl}/api/products/${encodeURIComponent(String(message.productId))}/mapping/${encodeURIComponent(message.field)}`,
+          { method: 'DELETE' },
+        );
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as Partial<ApiErrorResponse>;
+          sendResponse({
+            ok: false,
+            message: body.error?.message ?? `HTTP ${res.status} resetting field.`,
+          });
+          return;
+        }
+        const data = (await res.json()) as { mapping: ProductMapping };
+        sendResponse({ ok: true, mapping: data.mapping });
+
+        const active = await getActiveTab();
+        if (active?.id) {
+          const context = await getTabContext(active.id);
+          if (context && context.productId === message.productId) {
+            void fetchPricesForTab(active.id, context);
+          }
+        }
+      } catch {
+        sendResponse({ ok: false, message: 'Failed to reach backend while resetting field.' });
       }
     })();
     return true;

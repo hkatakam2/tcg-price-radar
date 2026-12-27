@@ -18,6 +18,7 @@ export interface EbayItemSummary {
   condition?: string;
   itemWebUrl?: string;
   buyingOptions?: string[];
+  gtin?: string;
 }
 
 export interface EbaySearchResponse {
@@ -65,6 +66,7 @@ export function normalizeEbaySearchResponse(
   raw: EbaySearchResponse,
   fetchedAt: string,
   limit: number,
+  defaultMatchConfidence: Offer['matchConfidence'] = 'title',
 ): Offer[] {
   const summaries = raw.itemSummaries ?? [];
   const offers: Offer[] = [];
@@ -99,7 +101,7 @@ export function normalizeEbaySearchResponse(
       inStock: true,
       condition: item.condition || 'New',
       url: item.itemWebUrl,
-      matchConfidence: 'title',
+      matchConfidence: defaultMatchConfidence,
       fetchedAt,
       isOutlier: false,
       outlierReason: null,

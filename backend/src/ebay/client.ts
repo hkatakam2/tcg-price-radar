@@ -1,4 +1,5 @@
 import type { EbayEnv } from '../config.js';
+import { normalizeValidGtin } from '../mappings/enrichment.js';
 import type { Offer, SourceMeta } from '../types.js';
 import { EbayAuthClient, isTimeoutError } from './auth.js';
 import { EbayApiError } from './errors.js';
@@ -13,10 +14,15 @@ export interface EbayBrowseClientOptions {
   fetchImpl?: typeof fetch;
 }
 
+export interface EbaySearchOptions {
+  gtin?: string;
+}
+
 export interface EbaySearchResult {
   offers: Offer[];
   source: SourceMeta;
   fetchedAt: string;
+  discoveredGtin?: string | null;
 }
 
 export class EbayBrowseClient {
@@ -40,17 +46,25 @@ export class EbayBrowseClient {
     query: string,
     limit: number,
     signal?: AbortSignal,
+    options?: EbaySearchOptions,
   ): Promise<EbaySearchResult> {
     const startedAt = Date.now();
     const fetchedAt = new Date().toISOString();
 
-    const raw = await this.fetchLive(query, limit, true, signal);
-    const offers = normalizeEbaySearchResponse(raw, fetchedAt, limit);
+    const gtin = options?.gtin?.trim() || undefined;
+    const raw = await this.fetchLive(query, limit, true, signal, gtin);
+    const defaultMatchConfidence: Offer['matchConfidence'] = gtin ? 'upc' : 'title';
+    const offers = normalizeEbaySearchResponse(raw, fetchedAt, limit, defaultMatchConfidence);
+    const discoveredGtin =
+      (raw.itemSummaries ?? [])
+        .map((item) => normalizeValidGtin(item.gtin))
+        .find((val): val is string => Boolean(val)) ?? null;
     const latencyMs = Date.now() - startedAt;
 
     return {
       offers,
       fetchedAt,
+      discoveredGtin,
       source: {
         id: 'ebay_bin',
         label: 'eBay BIN',
@@ -66,15 +80,20 @@ export class EbayBrowseClient {
     limit: number,
     allowAuthRetry: boolean,
     externalSignal?: AbortSignal,
+    gtin?: string,
   ): Promise<EbaySearchResponse> {
     const token = await this.authClient.getAccessToken();
 
     const params = new URLSearchParams({
-      q: query,
       filter: 'buyingOptions:{FIXED_PRICE},conditions:{NEW}',
       sort: 'price',
       limit: String(Math.min(Math.max(1, limit), 50)),
     });
+    if (gtin) {
+      params.set('gtin', gtin);
+    } else {
+      params.set('q', query);
+    }
 
     const url = `${this.baseUrl}/buy/browse/v1/item_summary/search?${params.toString()}`;
     const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
@@ -110,7 +129,7 @@ export class EbayBrowseClient {
 
     if (response.status === 401 && allowAuthRetry) {
       this.authClient.invalidate();
-      return this.fetchLive(query, limit, false, externalSignal);
+      return this.fetchLive(query, limit, false, externalSignal, gtin);
     }
 
     if (response.status === 429) {

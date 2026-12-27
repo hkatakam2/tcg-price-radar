@@ -128,10 +128,18 @@ export interface StreamSourceErrorEvent {
   timedOut: boolean;
 }
 
+import type { MatchSource, ProductMapping, VerifiedUrls } from './mappings/types.js';
+export type { MatchSource, ProductMapping, VerifiedUrls };
+
+export interface StreamMappingResolvedEvent {
+  mapping: ProductMapping;
+}
+
 export interface StreamCompleteEvent {
   productId: number;
   query: string;
   classification: LookupClassification;
+  mapping: ProductMapping | null;
   totalOffers: number;
   totalFiltered: number;
   sources: SourceStatusItem[];
@@ -154,6 +162,7 @@ export interface PriceLookupResponse {
   productId: number;
   query: string;
   classification: LookupClassification;
+  mapping: ProductMapping | null;
   filteredCount: number;
   offers: Offer[];
   source: SourceMeta;
@@ -164,5 +173,6 @@ export interface ApiErrorResponse {
   error: {
     code: string;
     message: string;
+    fieldErrors?: Record<string, string>;
   };
 }

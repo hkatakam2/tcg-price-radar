@@ -1,3 +1,4 @@
+import { validateAsin, validateGtin, validateHttpUrl } from '../shared/mappingValidation';
 import {
   computeDelta,
   computeNetSpread,
@@ -15,6 +16,10 @@ import {
   type PanelState,
   type PricesState,
   type ProductContext,
+  type ProductLanguage,
+  type ProductMapping,
+  type ProductMappingPatch,
+  type ProductType,
   type SourceStatusItem,
 } from '../shared/types';
 
@@ -51,6 +56,23 @@ const viewReady = mustGetEl<HTMLElement>('view-ready');
 const errorMessage = mustGetEl<HTMLParagraphElement>('error-message');
 const productTitle = mustGetEl<HTMLHeadingElement>('product-title');
 const metaChips = mustGetEl<HTMLDivElement>('meta-chips');
+const mappingBadge = mustGetEl<HTMLSpanElement>('mapping-badge');
+const fixMatchBtn = mustGetEl<HTMLButtonElement>('fix-match-btn');
+const fixMatchPanel = mustGetEl<HTMLElement>('fix-match-panel');
+const fixMatchCloseBtn = mustGetEl<HTMLButtonElement>('fix-match-close-btn');
+const fmUpc = mustGetEl<HTMLInputElement>('fm-upc');
+const fmAsin = mustGetEl<HTMLInputElement>('fm-asin');
+const fmManapoolId = mustGetEl<HTMLInputElement>('fm-manapool-id');
+const fmProductType = mustGetEl<HTMLSelectElement>('fm-product-type');
+const fmLanguage = mustGetEl<HTMLSelectElement>('fm-language');
+const fmUrlBestbuy = mustGetEl<HTMLInputElement>('fm-url-bestbuy');
+const fmUrlWalmart = mustGetEl<HTMLInputElement>('fm-url-walmart');
+const fmUrlAmazon = mustGetEl<HTMLInputElement>('fm-url-amazon');
+const fmUrlEbay = mustGetEl<HTMLInputElement>('fm-url-ebay');
+const fmUrlLgs = mustGetEl<HTMLTextAreaElement>('fm-url-lgs');
+const fmSaveBtn = mustGetEl<HTMLButtonElement>('fm-save-btn');
+const fmCancelBtn = mustGetEl<HTMLButtonElement>('fm-cancel-btn');
+const fmFeedback = mustGetEl<HTMLDivElement>('fm-feedback');
 const warningsBox = mustGetEl<HTMLElement>('warnings-box');
 const warningsList = mustGetEl<HTMLUListElement>('warnings-list');
 
@@ -93,6 +115,7 @@ let currentSettings: ExtensionSettings = {
   spread: { ...DEFAULT_SPREAD_CONFIG },
 };
 let lastPanelState: PanelState | null = null;
+let currentMapping: ProductMapping | null = null;
 let showFilteredOffers = false;
 let showOutOfStockOffers = false;
 
@@ -210,10 +233,17 @@ function getConfidenceLabel(offer: Offer): string {
     case 'upc':
       return 'UPC Match';
     case 'verified':
-      return 'Verified';
+      return 'Verified URL';
     default:
       return 'Title Match';
   }
+}
+
+function getConfidenceBadgeClass(confidence: Offer['matchConfidence']): string {
+  if (confidence === 'verified') return 'confidence-badge confidence-badge-verified';
+  if (confidence === 'upc') return 'confidence-badge confidence-badge-upc';
+  if (confidence === 'catalog') return 'confidence-badge confidence-badge-catalog';
+  return 'confidence-badge';
 }
 
 function renderSourcePills(sources: SourceStatusItem[]): void {
@@ -353,10 +383,7 @@ function renderOffersTable(offers: Offer[], tcgMarketPrice: number | null): void
     metaLine.appendChild(sourceBadge);
 
     const confBadge = document.createElement('span');
-    confBadge.className =
-      offer.matchConfidence === 'catalog' || offer.matchConfidence === 'upc'
-        ? 'confidence-badge confidence-badge-catalog'
-        : 'confidence-badge';
+    confBadge.className = getConfidenceBadgeClass(offer.matchConfidence);
     confBadge.textContent = getConfidenceLabel(offer);
     metaLine.appendChild(confBadge);
 
@@ -566,11 +593,66 @@ function renderPrices(prices: PricesState, tcgMarketPrice: number | null): void 
   pricesFooter.classList.remove('hidden');
 }
 
+function getMappingFromPrices(prices: PricesState): ProductMapping | null {
+  if (prices.status === 'streaming' || prices.status === 'loaded') {
+    return prices.data.mapping ?? null;
+  }
+  return null;
+}
+
+function renderMappingBadge(mapping: ProductMapping | null): void {
+  if (!mapping) {
+    mappingBadge.classList.add('hidden');
+    return;
+  }
+  if (mapping.matchSource === 'user_verified') {
+    mappingBadge.className = 'confidence-badge confidence-badge-verified';
+    mappingBadge.textContent = 'Verified';
+    mappingBadge.title = `Verified fields: ${mapping.verifiedFields.join(', ')}`;
+  } else if (mapping.matchSource === 'upc_resolved' || mapping.upc) {
+    mappingBadge.className = 'confidence-badge confidence-badge-upc';
+    mappingBadge.textContent = 'UPC Match';
+    mappingBadge.title = mapping.upc ? `UPC: ${mapping.upc}` : 'Resolved via UPC';
+  } else if (mapping.manapoolId) {
+    mappingBadge.className = 'confidence-badge confidence-badge-catalog';
+    mappingBadge.textContent = 'Catalog Match';
+    mappingBadge.title = `Mana Pool ID: ${mapping.manapoolId}`;
+  } else {
+    mappingBadge.className = 'confidence-badge';
+    mappingBadge.textContent = 'Title Match';
+    mappingBadge.title = 'Matched by product title — click Fix Match to verify UPC/URLs';
+  }
+  mappingBadge.classList.remove('hidden');
+}
+
 function renderContext(context: ProductContext, prices: PricesState): void {
   productTitle.textContent = context.title ?? '—';
 
+  const incomingMapping = getMappingFromPrices(prices);
+  if (incomingMapping && incomingMapping.tcgplayerId === context.productId) {
+    currentMapping = incomingMapping;
+  } else if (currentMapping && currentMapping.tcgplayerId !== context.productId) {
+    currentMapping = null;
+  }
+
+  renderMappingBadge(currentMapping);
+
   metaChips.replaceChildren();
   appendChip(`ID #${context.productId}`, 'chip-id');
+
+  if (currentMapping?.upc) {
+    const isVerified = currentMapping.verifiedFields.includes('upc');
+    appendChip(
+      `UPC: ${currentMapping.upc}`,
+      isVerified ? 'chip-verified' : 'chip-upc',
+    );
+  }
+  if (currentMapping?.asin) {
+    appendChip(
+      `ASIN: ${currentMapping.asin}`,
+      currentMapping.verifiedFields.includes('asin') ? 'chip-verified' : 'chip-upc',
+    );
+  }
 
   if (context.categoryName) {
     appendChip(context.categoryName);
@@ -890,6 +972,316 @@ refreshPricesBtn.addEventListener('click', () => {
 pricesRetryBtn.addEventListener('click', () => {
   void triggerPriceRefresh();
 });
+
+const fmErrorEls: Record<string, HTMLSpanElement> = {
+  upc: mustGetEl<HTMLSpanElement>('fm-err-upc'),
+  asin: mustGetEl<HTMLSpanElement>('fm-err-asin'),
+  manapoolId: mustGetEl<HTMLSpanElement>('fm-err-manapoolId'),
+  productType: mustGetEl<HTMLSpanElement>('fm-err-productType'),
+  language: mustGetEl<HTMLSpanElement>('fm-err-language'),
+  bestbuy: mustGetEl<HTMLSpanElement>('fm-err-bestbuy'),
+  walmart: mustGetEl<HTMLSpanElement>('fm-err-walmart'),
+  amazon: mustGetEl<HTMLSpanElement>('fm-err-amazon'),
+  ebay: mustGetEl<HTMLSpanElement>('fm-err-ebay'),
+  lgs: mustGetEl<HTMLSpanElement>('fm-err-lgs'),
+};
+
+const fmInputEls: Record<string, HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement> = {
+  upc: fmUpc,
+  asin: fmAsin,
+  manapoolId: fmManapoolId,
+  productType: fmProductType,
+  language: fmLanguage,
+  bestbuy: fmUrlBestbuy,
+  walmart: fmUrlWalmart,
+  amazon: fmUrlAmazon,
+  ebay: fmUrlEbay,
+  lgs: fmUrlLgs,
+};
+
+function clearFixMatchErrors(): void {
+  for (const key of Object.keys(fmErrorEls)) {
+    const errEl = fmErrorEls[key]!;
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+    fmInputEls[key]?.classList.remove('input-invalid');
+  }
+  fmFeedback.classList.add('hidden');
+}
+
+function setFixMatchFieldError(key: string, message: string): void {
+  const errEl = fmErrorEls[key];
+  if (errEl) {
+    errEl.textContent = message;
+    errEl.classList.remove('hidden');
+  }
+  fmInputEls[key]?.classList.add('input-invalid');
+}
+
+function showFixMatchFeedback(message: string, isError = false): void {
+  fmFeedback.textContent = message;
+  fmFeedback.className = isError
+    ? 'settings-feedback settings-feedback-error'
+    : 'settings-feedback settings-feedback-ok';
+  fmFeedback.classList.remove('hidden');
+}
+
+function populateFixMatchForm(mapping: ProductMapping | null): void {
+  fmUpc.value = mapping?.upc ?? '';
+  fmAsin.value = mapping?.asin ?? '';
+  fmManapoolId.value = mapping?.manapoolId ?? '';
+  fmProductType.value = mapping?.productType ?? 'unknown';
+  fmLanguage.value = mapping?.language ?? 'en';
+  fmUrlBestbuy.value = mapping?.verifiedUrls?.bestbuy ?? '';
+  fmUrlWalmart.value = mapping?.verifiedUrls?.walmart ?? '';
+  fmUrlAmazon.value = mapping?.verifiedUrls?.amazon ?? '';
+  fmUrlEbay.value = mapping?.verifiedUrls?.ebay ?? '';
+  fmUrlLgs.value = (mapping?.verifiedUrls?.lgs ?? []).join('\n');
+
+  const verifiedSet = new Set(mapping?.verifiedFields ?? []);
+  const resetButtons = fixMatchPanel.querySelectorAll<HTMLButtonElement>('[data-reset-field]');
+  for (const btn of resetButtons) {
+    const field = btn.dataset.resetField ?? '';
+    btn.classList.toggle('hidden', !verifiedSet.has(field));
+  }
+}
+
+function setFixMatchOpen(open: boolean): void {
+  fixMatchPanel.classList.toggle('hidden', !open);
+  fixMatchBtn.setAttribute('aria-expanded', String(open));
+  if (open) {
+    clearFixMatchErrors();
+    populateFixMatchForm(currentMapping);
+    if (lastPanelState?.status === 'ready') {
+      const productId = lastPanelState.context.productId;
+      void chrome.runtime
+        .sendMessage({ type: 'GET_MAPPING', productId } satisfies ExtensionMessage)
+        .then((res) => {
+          const typed = res as { ok?: boolean; mapping?: ProductMapping | null } | undefined;
+          if (typed?.ok && typed.mapping) {
+            currentMapping = typed.mapping;
+            populateFixMatchForm(currentMapping);
+            renderMappingBadge(currentMapping);
+          }
+        })
+        .catch(() => {
+          // Keep locally rendered mapping if background lookup fails.
+        });
+    }
+  }
+}
+
+async function saveFixMatchOverride(): Promise<void> {
+  if (lastPanelState?.status !== 'ready') return;
+  const productId = lastPanelState.context.productId;
+
+  clearFixMatchErrors();
+  const patch: ProductMappingPatch = {};
+  let hasError = false;
+
+  const upcRaw = fmUpc.value.trim();
+  const prevUpc = currentMapping?.upc ?? '';
+  if (upcRaw !== prevUpc) {
+    if (!upcRaw) {
+      patch.upc = null;
+    } else {
+      const check = validateGtin(upcRaw);
+      if (!check.ok || !check.value) {
+        setFixMatchFieldError('upc', check.error ?? 'Invalid UPC/GTIN.');
+        hasError = true;
+      } else {
+        patch.upc = check.value;
+      }
+    }
+  }
+
+  const asinRaw = fmAsin.value.trim();
+  const prevAsin = currentMapping?.asin ?? '';
+  if (asinRaw !== prevAsin) {
+    if (!asinRaw) {
+      patch.asin = null;
+    } else {
+      const check = validateAsin(asinRaw);
+      if (!check.ok || !check.value) {
+        setFixMatchFieldError('asin', check.error ?? 'Invalid ASIN.');
+        hasError = true;
+      } else {
+        patch.asin = check.value;
+      }
+    }
+  }
+
+  const mpRaw = fmManapoolId.value.trim();
+  const prevMp = currentMapping?.manapoolId ?? '';
+  if (mpRaw !== prevMp) {
+    patch.manapoolId = mpRaw || null;
+  }
+
+  const nextType = fmProductType.value as ProductType;
+  const prevType = currentMapping?.productType ?? 'unknown';
+  if (nextType !== prevType) {
+    patch.productType = nextType;
+  }
+
+  const nextLang = fmLanguage.value as ProductLanguage;
+  const prevLang = currentMapping?.language ?? 'en';
+  if (nextLang !== prevLang) {
+    patch.language = nextLang;
+  }
+
+  const urlPatch: NonNullable<ProductMappingPatch['verifiedUrls']> = {};
+  const portalMap: Array<['bestbuy' | 'walmart' | 'amazon' | 'ebay', HTMLInputElement]> = [
+    ['bestbuy', fmUrlBestbuy],
+    ['walmart', fmUrlWalmart],
+    ['amazon', fmUrlAmazon],
+    ['ebay', fmUrlEbay],
+  ];
+
+  for (const [portal, inputEl] of portalMap) {
+    const rawVal = inputEl.value.trim();
+    const prevVal = currentMapping?.verifiedUrls?.[portal] ?? '';
+    if (rawVal === prevVal) continue;
+    if (!rawVal) {
+      urlPatch[portal] = null;
+    } else {
+      const check = validateHttpUrl(rawVal);
+      if (!check.ok || !check.value) {
+        setFixMatchFieldError(portal, check.error ?? 'Invalid URL.');
+        hasError = true;
+      } else {
+        urlPatch[portal] = check.value;
+      }
+    }
+  }
+
+  const lgsLines = fmUrlLgs.value
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const prevLgs = currentMapping?.verifiedUrls?.lgs ?? [];
+  if (lgsLines.join('\n') !== prevLgs.join('\n')) {
+    const validLgs: string[] = [];
+    for (const line of lgsLines) {
+      const check = validateHttpUrl(line);
+      if (!check.ok || !check.value) {
+        setFixMatchFieldError('lgs', `Invalid LGS URL "${line}": ${check.error ?? 'Invalid URL.'}`);
+        hasError = true;
+        break;
+      }
+      validLgs.push(check.value);
+    }
+    if (validLgs.length === lgsLines.length) {
+      urlPatch.lgs = validLgs;
+    }
+  }
+
+  if (Object.keys(urlPatch).length > 0) {
+    patch.verifiedUrls = urlPatch;
+  }
+
+  if (hasError) {
+    showFixMatchFeedback('Please fix the highlighted fields before saving.', true);
+    return;
+  }
+
+  if (Object.keys(patch).length === 0) {
+    showFixMatchFeedback('No changes to save.');
+    return;
+  }
+
+  fmSaveBtn.disabled = true;
+  try {
+    const res = (await chrome.runtime.sendMessage({
+      type: 'SAVE_MAPPING',
+      productId,
+      patch,
+    } satisfies ExtensionMessage)) as
+      | {
+          ok: boolean;
+          mapping?: ProductMapping;
+          message?: string;
+          fieldErrors?: Record<string, string>;
+        }
+      | undefined;
+
+    if (!res?.ok) {
+      if (res?.fieldErrors) {
+        for (const [k, msg] of Object.entries(res.fieldErrors)) {
+          const shortKey = k.startsWith('verifiedUrls.') ? k.replace('verifiedUrls.', '') : k;
+          setFixMatchFieldError(shortKey, msg);
+        }
+      }
+      showFixMatchFeedback(res?.message ?? 'Could not save override.', true);
+      return;
+    }
+
+    if (res.mapping) {
+      currentMapping = res.mapping;
+      populateFixMatchForm(currentMapping);
+      renderMappingBadge(currentMapping);
+      if (lastPanelState?.status === 'ready') {
+        renderContext(lastPanelState.context, lastPanelState.prices);
+      }
+    }
+    showFixMatchFeedback('Saved! Refreshing live offers...');
+  } catch {
+    showFixMatchFeedback('Failed to reach extension service worker.', true);
+  } finally {
+    fmSaveBtn.disabled = false;
+  }
+}
+
+fixMatchBtn.addEventListener('click', () => {
+  const isHidden = fixMatchPanel.classList.contains('hidden');
+  setFixMatchOpen(isHidden);
+});
+
+fixMatchCloseBtn.addEventListener('click', () => {
+  setFixMatchOpen(false);
+});
+
+fmCancelBtn.addEventListener('click', () => {
+  setFixMatchOpen(false);
+});
+
+fmSaveBtn.addEventListener('click', () => {
+  void saveFixMatchOverride();
+});
+
+for (const btn of fixMatchPanel.querySelectorAll<HTMLButtonElement>('[data-reset-field]')) {
+  btn.addEventListener('click', () => {
+    const field = btn.dataset.resetField;
+    if (!field || lastPanelState?.status !== 'ready') return;
+    const productId = lastPanelState.context.productId;
+    btn.disabled = true;
+    void chrome.runtime
+      .sendMessage({
+        type: 'RESET_MAPPING_FIELD',
+        productId,
+        field,
+      } satisfies ExtensionMessage)
+      .then((res) => {
+        const typed = res as { ok?: boolean; mapping?: ProductMapping; message?: string } | undefined;
+        if (typed?.ok && typed.mapping) {
+          currentMapping = typed.mapping;
+          populateFixMatchForm(currentMapping);
+          renderMappingBadge(currentMapping);
+          if (lastPanelState?.status === 'ready') {
+            renderContext(lastPanelState.context, lastPanelState.prices);
+          }
+          showFixMatchFeedback(`Reset ${field}. Refreshing offers...`);
+        } else {
+          showFixMatchFeedback(typed?.message ?? `Failed to reset ${field}.`, true);
+        }
+      })
+      .catch(() => {
+        showFixMatchFeedback('Failed to reach extension service worker.', true);
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+}
 
 void loadSettings().finally(() => {
   void requestActiveState();

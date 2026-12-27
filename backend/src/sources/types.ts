@@ -1,9 +1,11 @@
+import type { AutoEnrichmentPatch, ProductMapping } from '../mappings/types.js';
 import type {
   Offer,
   OfferSource,
   ProductLanguage,
   ProductType,
   StreamCompleteEvent,
+  StreamMappingResolvedEvent,
   StreamSourceErrorEvent,
   StreamSourceResultsEvent,
   StreamSourceSkippedEvent,
@@ -23,12 +25,14 @@ export interface AdapterLookupContext {
   negativeKeywords: string[];
   tcgMarketPrice: number | null;
   outlierThresholdPct?: number;
+  mapping?: ProductMapping | null;
 }
 
 export interface AdapterFetchResult {
   offers: Offer[];
   fetchedAt: string;
   env?: 'sandbox' | 'production';
+  enrichment?: AutoEnrichmentPatch;
 }
 
 export interface PriceSourceAdapter {
@@ -59,6 +63,7 @@ export class SourceAdapterError extends Error {
 }
 
 export type StreamEvent =
+  | { event: 'mapping_resolved'; data: StreamMappingResolvedEvent }
   | { event: 'source_started'; data: StreamSourceStartedEvent }
   | { event: 'source_results'; data: StreamSourceResultsEvent }
   | { event: 'source_skipped'; data: StreamSourceSkippedEvent }

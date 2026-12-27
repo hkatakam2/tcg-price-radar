@@ -318,4 +318,74 @@ describe('Side Panel Slice 3 & 4 UI', () => {
     expect(notice.classList.contains('hidden')).toBe(false);
     expect(tbody.textContent).not.toContain('Verify: Outlier');
   });
+
+  it('renders Verified header badge, validates inline errors in Fix Match, and saves only changed fields', async () => {
+    const state = makeReadyState(150);
+    if (state.status === 'ready' && state.prices.status === 'loaded') {
+      state.prices.data.mapping = {
+        tcgplayerId: 238746,
+        categoryId: 1,
+        title: 'Modern Horizons 2 Set Booster Box',
+        setName: 'Modern Horizons 2',
+        productType: 'set_booster_box',
+        isSealed: true,
+        language: 'en',
+        upc: '036000291452',
+        altUpcs: [],
+        asin: null,
+        manapoolId: null,
+        verifiedUrls: { bestbuy: 'https://www.bestbuy.com/site/mh2' },
+        verifiedFields: ['upc', 'verified_urls.bestbuy'],
+        matchSource: 'user_verified',
+        createdAt: '2026-12-27T15:00:00.000Z',
+        updatedAt: '2026-12-27T15:00:00.000Z',
+      };
+    }
+
+    for (const listener of messageListeners) {
+      listener({ type: 'PANEL_STATE_UPDATED', payload: state });
+    }
+
+    const badge = document.getElementById('mapping-badge')!;
+    const chips = document.getElementById('meta-chips')!;
+    expect(badge.textContent).toBe('Verified');
+    expect(chips.textContent).toContain('UPC: 036000291452');
+
+    // Open Fix Match drawer
+    const fixBtn = document.getElementById('fix-match-btn') as HTMLButtonElement;
+    const panel = document.getElementById('fix-match-panel')!;
+    fixBtn.click();
+    expect(panel.classList.contains('hidden')).toBe(false);
+
+    // Invalid UPC check digit + malformed URL show inline errors without sending SAVE_MAPPING
+    const fmUpc = document.getElementById('fm-upc') as HTMLInputElement;
+    const fmBestbuy = document.getElementById('fm-url-bestbuy') as HTMLInputElement;
+    const fmAsin = document.getElementById('fm-asin') as HTMLInputElement;
+    const fmSave = document.getElementById('fm-save-btn') as HTMLButtonElement;
+
+    fmUpc.value = '036000291459';
+    fmBestbuy.value = 'not-a-url';
+    sendMessageMock.mockClear();
+    fmSave.click();
+    await Promise.resolve();
+
+    expect(document.getElementById('fm-err-upc')!.textContent).toContain('check digit');
+    expect(document.getElementById('fm-err-bestbuy')!.textContent).toContain('valid http');
+    expect(sendMessageMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'SAVE_MAPPING' }),
+    );
+
+    // Fix invalid fields and add only ASIN -> SAVE_MAPPING sends only { asin } (preserving UPC/URL)
+    fmUpc.value = '036000291452';
+    fmBestbuy.value = 'https://www.bestbuy.com/site/mh2';
+    fmAsin.value = 'b08xxxxxx1';
+    fmSave.click();
+    await Promise.resolve();
+
+    expect(sendMessageMock).toHaveBeenCalledWith({
+      type: 'SAVE_MAPPING',
+      productId: 238746,
+      patch: { asin: 'B08XXXXXX1' },
+    });
+  });
 });
