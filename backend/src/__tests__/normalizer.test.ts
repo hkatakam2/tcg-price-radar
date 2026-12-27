@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildMockEbayResponse } from '../ebay/fixture.js';
+import { buildMockEbayResponse } from './ebayFixture.js';
 import { normalizeEbaySearchResponse } from '../ebay/normalizer.js';
 
 describe('normalizeEbaySearchResponse', () => {

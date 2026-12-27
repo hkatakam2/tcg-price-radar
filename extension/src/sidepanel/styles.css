@@ -517,11 +517,6 @@ button:disabled {
   border-color: transparent;
 }
 
-.badge-mock {
-  background: var(--surface-subtle);
-  color: var(--text-muted);
-}
-
 .inline-state {
   display: flex;
   align-items: center;

@@ -341,18 +341,12 @@ function renderPrices(prices: PricesState, tcgMarketPrice: number | null): void 
 
   const { data } = prices;
   const modeLabel =
-    data.source.mode === 'mock'
-      ? 'eBay BIN · Mock'
-      : data.source.env === 'sandbox'
-        ? 'eBay BIN · Sandbox'
-        : 'eBay BIN · Live';
+    data.source.env === 'sandbox' ? 'eBay BIN · Sandbox' : 'eBay BIN · Live';
   sourceMetaBadge.textContent = modeLabel;
   sourceMetaBadge.className =
-    data.source.mode === 'mock'
-      ? 'slice-badge badge-mock'
-      : data.source.env === 'sandbox'
-        ? 'slice-badge badge-sandbox'
-        : 'slice-badge badge-live';
+    data.source.env === 'sandbox'
+      ? 'slice-badge badge-sandbox'
+      : 'slice-badge badge-live';
   sourceMetaBadge.classList.remove('hidden');
 
   const filteredCount =

@@ -69,7 +69,6 @@ export async function buildApp(
   const ebayClient =
     deps.ebayClient ??
     new EbayBrowseClient({
-      mode: config.ebayMode,
       env: config.ebayEnv,
       baseUrl,
       marketplaceId: config.ebayMarketplaceId,
@@ -106,7 +105,6 @@ export async function buildApp(
   app.get('/health', async () => {
     return {
       status: 'ok',
-      ebayMode: config.ebayMode,
       ebayEnv: config.ebayEnv,
       credentialsConfigured: Boolean(config.ebayClientId && config.ebayClientSecret),
       timestamp: new Date().toISOString(),

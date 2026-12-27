@@ -1,12 +1,10 @@
-import type { EbayEnv, EbayMode } from '../config.js';
+import type { EbayEnv } from '../config.js';
 import type { Offer, SourceMeta } from '../types.js';
 import { EbayAuthClient, isTimeoutError } from './auth.js';
 import { EbayApiError } from './errors.js';
-import { buildMockEbayResponse } from './fixture.js';
 import { normalizeEbaySearchResponse, type EbaySearchResponse } from './normalizer.js';
 
 export interface EbayBrowseClientOptions {
-  mode: EbayMode;
   env: EbayEnv;
   baseUrl: string;
   marketplaceId: string;
@@ -22,7 +20,6 @@ export interface EbaySearchResult {
 }
 
 export class EbayBrowseClient {
-  private readonly mode: EbayMode;
   private readonly env: EbayEnv;
   private readonly baseUrl: string;
   private readonly marketplaceId: string;
@@ -31,7 +28,6 @@ export class EbayBrowseClient {
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: EbayBrowseClientOptions) {
-    this.mode = options.mode;
     this.env = options.env;
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
     this.marketplaceId = options.marketplaceId;
@@ -44,11 +40,7 @@ export class EbayBrowseClient {
     const startedAt = Date.now();
     const fetchedAt = new Date().toISOString();
 
-    const raw =
-      this.mode === 'mock'
-        ? buildMockEbayResponse(query)
-        : await this.fetchLive(query, limit, true);
-
+    const raw = await this.fetchLive(query, limit, true);
     const offers = normalizeEbaySearchResponse(raw, fetchedAt, limit);
     const latencyMs = Date.now() - startedAt;
 
@@ -58,7 +50,6 @@ export class EbayBrowseClient {
       source: {
         id: 'ebay_bin',
         label: 'eBay BIN',
-        mode: this.mode,
         env: this.env,
         totalReturned: offers.length,
         latencyMs,
