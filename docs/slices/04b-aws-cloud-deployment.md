@@ -1,6 +1,6 @@
 # Slice 4b: AWS Cloud Deployment & API Key Protection
 
-**GitHub Issue:** TBD
+**GitHub Issue:** [#9](https://github.com/hkatakam2/tcg-price-radar/issues/9)
 
 ## Goal
 Move the Node.js/TypeScript backend from `localhost` to **AWS** using a containerized, minimal-ops deployment (**ECR + App Runner**) with secrets managed in **AWS Secrets Manager** and simple `X-API-Key` authentication so the extension works from anywhere without exposing your marketplace API quota.

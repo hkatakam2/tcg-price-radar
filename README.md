@@ -72,7 +72,7 @@ Each slice is designed to ship an end-to-end, user-visible capability you can te
 | 2 | Thin Backend API & Live eBay Buy-It-Now Comparison | [02-backend-api-and-ebay-live-lookup.md](docs/slices/02-backend-api-and-ebay-live-lookup.md) | [#2](https://github.com/hkatakam2/tcg-price-radar/issues/2) | First Live Source |
 | 3 | Sealed-Product Guardrails & Net Spread Calculator | [03-sealed-outlier-filtering-and-spread-math.md](docs/slices/03-sealed-outlier-filtering-and-spread-math.md) | [#3](https://github.com/hkatakam2/tcg-price-radar/issues/3) | Signal Quality |
 | 4 | Multi-Source Aggregation (Mana Pool + Big-Box/LGS via Google Shopping) with SSE Streaming | [04-manapool-and-google-shopping-aggregator.md](docs/slices/04-manapool-and-google-shopping-aggregator.md) | [#4](https://github.com/hkatakam2/tcg-price-radar/issues/4) | Multi-Portal MVP |
-| 4b | AWS Cloud Deployment & API Key Protection | [04b-aws-cloud-deployment.md](docs/slices/04b-aws-cloud-deployment.md) | TBD | Cloud Hosting (AWS) |
+| 4b | AWS Cloud Deployment & API Key Protection | [04b-aws-cloud-deployment.md](docs/slices/04b-aws-cloud-deployment.md) | [#9](https://github.com/hkatakam2/tcg-price-radar/issues/9) | Cloud Hosting (AWS) |
 | 5 | Canonical Product Mapping DB, UPC Resolution & "Fix Match" UI | [05-canonical-mapping-db-and-upc-resolution.md](docs/slices/05-canonical-mapping-db-and-upc-resolution.md) | [#5](https://github.com/hkatakam2/tcg-price-radar/issues/5) | Accuracy (V2) |
 | 6 | Direct Best Buy & Keepa (Amazon) APIs + Redis Caching | [06-direct-retail-and-amazon-apis.md](docs/slices/06-direct-retail-and-amazon-apis.md) | [#6](https://github.com/hkatakam2/tcg-price-radar/issues/6) | Speed & Coverage (V2) |
 | 7 | Direct Shopify LGS Feeds & Public TCGplayer Product Page Support | [07-shopify-lgs-feeds-and-public-storefront.md](docs/slices/07-shopify-lgs-feeds-and-public-storefront.md) | [#7](https://github.com/hkatakam2/tcg-price-radar/issues/7) | LGS Depth (V3) |
@@ -82,4 +82,4 @@ Each slice is designed to ship an end-to-end, user-visible capability you can te
 
 ## Development Status
 
-[Slice 1](docs/slices/01-extension-shell-and-context-extraction.md) is implemented in `extension/`. Work is proceeding to [Slice 2](docs/slices/02-backend-api-and-ebay-live-lookup.md) (Issue [#2](https://github.com/hkatakam2/tcg-price-radar/issues/2)).
+[Slice 1](docs/slices/01-extension-shell-and-context-extraction.md) and [Slice 2](docs/slices/02-backend-api-and-ebay-live-lookup.md) are implemented (`extension/` and `backend/`). Next up is [Slice 3](docs/slices/03-sealed-outlier-filtering-and-spread-math.md) (Issue [#3](https://github.com/hkatakam2/tcg-price-radar/issues/3)).
