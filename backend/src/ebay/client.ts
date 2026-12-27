@@ -36,11 +36,15 @@ export class EbayBrowseClient {
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
-  async searchBuyItNow(query: string, limit: number): Promise<EbaySearchResult> {
+  async searchBuyItNow(
+    query: string,
+    limit: number,
+    signal?: AbortSignal,
+  ): Promise<EbaySearchResult> {
     const startedAt = Date.now();
     const fetchedAt = new Date().toISOString();
 
-    const raw = await this.fetchLive(query, limit, true);
+    const raw = await this.fetchLive(query, limit, true, signal);
     const offers = normalizeEbaySearchResponse(raw, fetchedAt, limit);
     const latencyMs = Date.now() - startedAt;
 
@@ -61,6 +65,7 @@ export class EbayBrowseClient {
     query: string,
     limit: number,
     allowAuthRetry: boolean,
+    externalSignal?: AbortSignal,
   ): Promise<EbaySearchResponse> {
     const token = await this.authClient.getAccessToken();
 
@@ -72,6 +77,10 @@ export class EbayBrowseClient {
     });
 
     const url = `${this.baseUrl}/buy/browse/v1/item_summary/search?${params.toString()}`;
+    const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+    const combinedSignal = externalSignal
+      ? AbortSignal.any([timeoutSignal, externalSignal])
+      : timeoutSignal;
 
     let response: Response;
     try {
@@ -82,10 +91,13 @@ export class EbayBrowseClient {
           'X-EBAY-C-MARKETPLACE-ID': this.marketplaceId,
           Accept: 'application/json',
         },
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: combinedSignal,
       });
     } catch (error) {
-      if (isTimeoutError(error)) {
+      if (externalSignal?.aborted) {
+        throw error;
+      }
+      if (isTimeoutError(error) || timeoutSignal.aborted) {
         throw new EbayApiError('TIMEOUT', 'Timed out waiting for eBay Browse API.', 504, true);
       }
       throw new EbayApiError(
@@ -98,7 +110,7 @@ export class EbayBrowseClient {
 
     if (response.status === 401 && allowAuthRetry) {
       this.authClient.invalidate();
-      return this.fetchLive(query, limit, false);
+      return this.fetchLive(query, limit, false, externalSignal);
     }
 
     if (response.status === 429) {

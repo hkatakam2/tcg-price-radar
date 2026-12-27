@@ -45,19 +45,51 @@ function makeReadyState(tcgMarketPrice: number | null): PanelState {
           effectiveQuery: 'Modern Horizons 2 Set Booster Box',
           negativeKeywords: ['-empty'],
         },
-        filteredCount: 1,
-        source: {
-          id: 'ebay_bin',
-          label: 'eBay BIN',
-          env: 'production',
-          totalReturned: 3,
-          latencyMs: 320,
-        },
-        fetchedAt: '2026-12-27T15:00:01.000Z',
+        totalFiltered: 1,
+        totalLatencyMs: 320,
+        isComplete: true,
+        sources: [
+          {
+            source: 'ebay_bin',
+            label: 'eBay BIN',
+            tier: 1,
+            status: 'loaded',
+            offerCount: 2,
+            filteredCount: 1,
+            latencyMs: 320,
+            message: null,
+            env: 'production',
+          },
+          {
+            source: 'manapool',
+            label: 'Mana Pool',
+            tier: 1,
+            status: 'loaded',
+            offerCount: 1,
+            filteredCount: 0,
+            latencyMs: 190,
+            message: null,
+            env: 'production',
+          },
+          {
+            source: 'google_shopping',
+            label: 'Google Shopping',
+            tier: 2,
+            status: 'skipped',
+            offerCount: 0,
+            filteredCount: 0,
+            latencyMs: 0,
+            message: 'Paused (toggle SerpApi ON to search)',
+          },
+        ],
+        fetchedAt: new Date().toISOString(),
         offers: [
           {
             source: 'ebay_bin',
             sourceLabel: 'eBay BIN',
+            merchantName: 'eBay',
+            sourceGroup: 'marketplace',
+            stockStatus: 'in_stock',
             itemId: 'normal',
             title: 'Modern Horizons 2 Set Booster Box Factory Sealed',
             itemPrice: 100,
@@ -69,7 +101,30 @@ function makeReadyState(tcgMarketPrice: number | null): PanelState {
             condition: 'New',
             url: 'https://www.ebay.com/itm/1',
             matchConfidence: 'title',
-            fetchedAt: '2026-12-27T15:00:01.000Z',
+            fetchedAt: new Date().toISOString(),
+            isOutlier: false,
+            outlierReason: null,
+            filterStatus: 'accepted',
+            excludeReason: null,
+          },
+          {
+            source: 'manapool',
+            sourceLabel: 'Mana Pool',
+            merchantName: 'Mana Pool',
+            sourceGroup: 'marketplace',
+            stockStatus: 'out_of_stock',
+            itemId: 'mp-oos',
+            title: 'Modern Horizons 2 Set Booster Box (Mana Pool)',
+            itemPrice: 95,
+            shippingPrice: null,
+            shippingUnknown: true,
+            landedPrice: 95,
+            currency: 'USD',
+            inStock: false,
+            condition: 'Factory Sealed',
+            url: 'https://manapool.com/sealed/mh2/set-booster-box',
+            matchConfidence: 'catalog',
+            fetchedAt: new Date().toISOString(),
             isOutlier: false,
             outlierReason: null,
             filterStatus: 'accepted',
@@ -78,6 +133,9 @@ function makeReadyState(tcgMarketPrice: number | null): PanelState {
           {
             source: 'ebay_bin',
             sourceLabel: 'eBay BIN',
+            merchantName: 'eBay',
+            sourceGroup: 'marketplace',
+            stockStatus: 'in_stock',
             itemId: 'outlier',
             title: 'Suspiciously Cheap Box Sealed',
             itemPrice: 45,
@@ -89,7 +147,7 @@ function makeReadyState(tcgMarketPrice: number | null): PanelState {
             condition: 'New',
             url: 'https://www.ebay.com/itm/2',
             matchConfidence: 'title',
-            fetchedAt: '2026-12-27T15:00:01.000Z',
+            fetchedAt: new Date().toISOString(),
             isOutlier: true,
             outlierReason: '30% of TCG Market (< 40% threshold)',
             filterStatus: 'accepted',
@@ -98,6 +156,9 @@ function makeReadyState(tcgMarketPrice: number | null): PanelState {
           {
             source: 'ebay_bin',
             sourceLabel: 'eBay BIN',
+            merchantName: 'eBay',
+            sourceGroup: 'marketplace',
+            stockStatus: 'in_stock',
             itemId: 'excluded',
             title: 'Single Booster Pack Sealed',
             itemPrice: 5.99,
@@ -109,7 +170,7 @@ function makeReadyState(tcgMarketPrice: number | null): PanelState {
             condition: 'New',
             url: 'https://www.ebay.com/itm/3',
             matchConfidence: 'title',
-            fetchedAt: '2026-12-27T15:00:01.000Z',
+            fetchedAt: new Date().toISOString(),
             isOutlier: false,
             outlierReason: null,
             filterStatus: 'excluded',
@@ -121,7 +182,7 @@ function makeReadyState(tcgMarketPrice: number | null): PanelState {
   };
 }
 
-describe('Side Panel Slice 3 UI', () => {
+describe('Side Panel Slice 3 & 4 UI', () => {
   let sendMessageMock: ReturnType<typeof vi.fn>;
   let messageListeners: Array<(msg: ExtensionMessage) => void>;
   let activeState: PanelState;
@@ -150,6 +211,7 @@ describe('Side Panel Slice 3 UI', () => {
           refetched: false,
           settings: {
             ...DEFAULT_EXTENSION_SETTINGS,
+            enableGoogleShopping: msg.payload.enableGoogleShopping ?? false,
             spread: {
               ...DEFAULT_EXTENSION_SETTINGS.spread,
               ...msg.payload.spread,
@@ -183,7 +245,7 @@ describe('Side Panel Slice 3 UI', () => {
     const toggleNetSpread = document.getElementById('toggle-net-spread') as HTMLInputElement;
     const toggleShowFiltered = document.getElementById('toggle-show-filtered') as HTMLInputElement;
 
-    // Initial state: Raw Delta, 2 accepted rows (normal first, outlier second), 1 hidden excluded.
+    // Initial state: Raw Delta, 2 accepted in-stock rows (normal first, outlier second), OOS & excluded hidden.
     expect(header.textContent).toBe('Delta');
     expect(filteredLabel.textContent).toBe('Show filtered (1)');
     expect(tbody.querySelectorAll('tr')).toHaveLength(2);
@@ -207,6 +269,42 @@ describe('Side Panel Slice 3 UI', () => {
     expect(tbody.querySelectorAll('tr')).toHaveLength(3);
     expect(tbody.querySelectorAll('tr')[2]?.textContent).toContain('Excluded');
     expect(tbody.querySelectorAll('tr')[2]?.textContent).toContain('Single booster pack listing');
+  });
+
+  it('renders source status pills, hides OOS by default, and toggles SerpApi ON/OFF', () => {
+    const pills = document.getElementById('source-pills')!;
+    const serpBtn = document.getElementById('toggle-serpapi-btn') as HTMLButtonElement;
+    const oosLabel = document.getElementById('toggle-oos-label')!;
+    const toggleShowOos = document.getElementById('toggle-show-oos') as HTMLInputElement;
+    const tbody = document.getElementById('offers-tbody')!;
+    const footer = document.getElementById('prices-footer')!;
+
+    expect(pills.textContent).toContain('eBay BIN: 2 · 320ms');
+    expect(pills.textContent).toContain('Mana Pool: 1 · 190ms');
+    expect(pills.textContent).toContain('Google Shopping: Off');
+    expect(footer.textContent).toContain('just now');
+
+    // SerpApi defaults OFF to protect 250/mo quota; clicking turns it ON and persists.
+    expect(serpBtn.textContent).toBe('SerpApi: OFF');
+    expect(serpBtn.getAttribute('aria-pressed')).toBe('false');
+    serpBtn.click();
+    expect(serpBtn.textContent).toBe('SerpApi: ON');
+    expect(serpBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(sendMessageMock).toHaveBeenCalledWith({
+      type: 'SAVE_SETTINGS',
+      payload: { enableGoogleShopping: true },
+    });
+
+    // OOS row hidden by default, shown greyed out with Catalog Match badge when toggled.
+    expect(oosLabel.textContent).toBe('Show Out of Stock (1)');
+    expect(tbody.querySelectorAll('tr')).toHaveLength(2);
+    toggleShowOos.checked = true;
+    toggleShowOos.dispatchEvent(new Event('change'));
+    const rows = tbody.querySelectorAll('tr');
+    expect(rows).toHaveLength(3);
+    expect(rows[2]?.classList.contains('offer-row-oos')).toBe(true);
+    expect(rows[2]?.textContent).toContain('Out of Stock');
+    expect(rows[2]?.textContent).toContain('Catalog Match');
   });
 
   it('shows neutral notice and skips outlier badge when tcgMarketPrice is missing', () => {

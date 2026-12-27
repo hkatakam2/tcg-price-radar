@@ -31,7 +31,7 @@ const NON_NEW_CONDITION_RE =
   /\b(?:used|open\s*box|for\s*parts|pre-?owned|damaged|acceptable|very\s*good|good)\b/i;
 
 const DAMAGED_OR_EMPTY_RE =
-  /\b(?:empty\s+(?:box|display|etb|tin|case)|box\s+only|no\s+packs|no\s+cards|opened|unsealed|repack(?:ed)?|proxy|proxies|custom\s+art|heavily\s+damaged|damaged\s+box)\b/i;
+  /\b(?:empty\s+(?:box|display|etb|tin|case)|box\s+only|box\s+break|no\s+packs|no\s+cards|opened|unsealed|repack(?:ed)?|proxy|proxies|custom\s+art|heavily\s+damaged|damaged\s+box)\b/i;
 
 const MULTI_VARIATION_RE = /\b(?:choose\s+your|you\s+pick|pick\s+your|select\s+your)\b/i;
 
@@ -48,7 +48,7 @@ const SMALL_PACK_BOX_RE =
 
 // Match multi-quantity patterns while avoiding false positives like "1 X 151 Elite Trainer Box".
 const MULTI_QTY_OR_CASE_RE =
-  /\b(?:sealed\s+case|master\s+case|case\s+of\s+\d+|\d+\s*box(?:es)?\s*case|lot\s+of\s+\d+|set\s+of\s+\d+|(?:[2-9]|1\d|2[0-4])\s*x\b|(?<!\b1\s+)\bx\s*(?:[2-9]|1\d|2[0-4])\b|\b(?:[2-9]|\d{2,})\s+(?:booster\s+)?boxes\b)\b/i;
+  /\b(?:sealed\s+case|master\s+case|case\s+of\s+\d+|\d+\s*[-\s]?\s*box(?:es)?\s*case|lot\s+of\s+\d+|set\s+of\s+\d+|(?:[2-9]|1\d|2[0-4])\s*x\b|(?<!\b1\s+)\bx\s*(?:[2-9]|1\d|2[0-4])\b|\b(?:[2-9]|\d{2,})\s+(?:booster\s+)?boxes\b)\b/i;
 
 const NEGATED_PACK_RE =
   /\(\s*not\s+a\s+(?:single\s+)?(?:booster\s+)?pack\s*\)|\bnot\s+a\s+(?:single\s+)?(?:booster\s+)?pack\b/gi;

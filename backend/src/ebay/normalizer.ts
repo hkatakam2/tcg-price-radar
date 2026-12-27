@@ -86,6 +86,9 @@ export function normalizeEbaySearchResponse(
     offers.push({
       source: 'ebay_bin',
       sourceLabel: 'eBay BIN',
+      merchantName: 'eBay',
+      sourceGroup: 'marketplace',
+      stockStatus: 'in_stock',
       itemId: item.itemId ?? item.itemWebUrl,
       title: item.title.trim(),
       itemPrice,

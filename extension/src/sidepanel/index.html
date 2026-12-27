@@ -153,15 +153,32 @@
               <span class="section-label">External Marketplaces</span>
               <span id="source-meta-badge" class="slice-badge hidden"></span>
             </div>
-            <button id="refresh-prices-btn" class="btn-secondary btn-compact" type="button" title="Fetch fresh prices from backend">
-              Refresh
-            </button>
+            <div class="header-actions-inline">
+              <button
+                id="toggle-serpapi-btn"
+                class="btn-toggle btn-toggle-off"
+                type="button"
+                aria-pressed="false"
+                title="Toggle Google Shopping via SerpApi (250 searches/mo limit). Keep OFF to save credits."
+              >
+                SerpApi: OFF
+              </button>
+              <button id="refresh-prices-btn" class="btn-secondary btn-compact" type="button" title="Fetch fresh prices from backend">
+                Refresh
+              </button>
+            </div>
           </div>
+
+          <div id="source-pills" class="source-pills hidden" aria-live="polite"></div>
 
           <div id="summary-bar" class="summary-bar hidden">
             <label class="toggle-label">
               <input id="toggle-net-spread" type="checkbox" />
               <span>Show Net Spread (after TCG fees)</span>
+            </label>
+            <label id="toggle-oos-wrap" class="toggle-label hidden">
+              <input id="toggle-show-oos" type="checkbox" />
+              <span id="toggle-oos-label">Show Out of Stock (0)</span>
             </label>
             <label id="toggle-filtered-wrap" class="toggle-label hidden">
               <input id="toggle-show-filtered" type="checkbox" />
@@ -175,7 +192,7 @@
 
           <div id="prices-loading" class="inline-state hidden" aria-live="polite">
             <div class="spinner spinner-sm" aria-hidden="true"></div>
-            <span class="muted-inline">Fetching eBay Buy It Now offers...</span>
+            <span class="muted-inline">Streaming offers across marketplaces...</span>
           </div>
 
           <div id="prices-error" class="prices-error hidden" role="alert">
@@ -187,8 +204,8 @@
           </div>
 
           <div id="prices-empty" class="inline-state hidden">
-            <p class="empty-title">No matching Buy It Now offers</p>
-            <p class="empty-sub">No accepted New fixed-price eBay listings remained after guardrails.</p>
+            <p class="empty-title">No matching in-stock offers</p>
+            <p class="empty-sub">No accepted in-stock listings remained after guardrails.</p>
           </div>
 
           <table id="offers-table" class="offers-table hidden" aria-label="External marketplace offers">
