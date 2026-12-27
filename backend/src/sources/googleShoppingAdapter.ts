@@ -342,17 +342,18 @@ export function createGoogleShoppingAdapter(
         : await options.client.search(ctx.title, options.resultLimit, signal);
       let usedUpcQuery = Boolean(upc);
 
+      let usedUpcFallback = false;
       if (upc && rawItems.length === 0) {
+        usedUpcFallback = true;
         rawItems = await options.client.search(ctx.title, options.resultLimit, signal);
         usedUpcQuery = false;
       }
 
-      const discoveredUpc =
-        rawItems
-          .map((item) =>
-            extractValidGtinFromText([item.title, item.snippet, ...(item.extensions ?? [])].join(' ')),
-          )
-          .find((val): val is string => Boolean(val)) ?? null;
+      const candidateUpcs = rawItems
+        .map((item) =>
+          extractValidGtinFromText([item.title, item.snippet, ...(item.extensions ?? [])].join(' ')),
+        )
+        .filter((val): val is string => Boolean(val));
 
       const verifiedUrls = ctx.mapping?.verifiedUrls;
       const mappedAsin = ctx.mapping?.asin?.trim().toUpperCase() || null;
@@ -381,7 +382,8 @@ export function createGoogleShoppingAdapter(
         offers,
         fetchedAt,
         env: 'production',
-        enrichment: discoveredUpc ? { upc: discoveredUpc } : undefined,
+        candidateUpcs: candidateUpcs.length > 0 ? candidateUpcs : undefined,
+        usedUpcFallback,
       };
     },
   };

@@ -56,6 +56,8 @@ const viewReady = mustGetEl<HTMLElement>('view-ready');
 const errorMessage = mustGetEl<HTMLParagraphElement>('error-message');
 const productTitle = mustGetEl<HTMLHeadingElement>('product-title');
 const metaChips = mustGetEl<HTMLDivElement>('meta-chips');
+const healNotice = mustGetEl<HTMLElement>('heal-notice');
+const healNoticeText = mustGetEl<HTMLSpanElement>('heal-notice-text');
 const mappingBadge = mustGetEl<HTMLSpanElement>('mapping-badge');
 const fixMatchBtn = mustGetEl<HTMLButtonElement>('fix-match-btn');
 const fixMatchPanel = mustGetEl<HTMLElement>('fix-match-panel');
@@ -290,6 +292,42 @@ function renderSourcePills(sources: SourceStatusItem[]): void {
   sourcePills.classList.remove('hidden');
 }
 
+function buildVerifyPatchFromOffer(offer: Offer): ProductMappingPatch | null {
+  if (offer.source === 'manapool' && offer.itemId) {
+    return { manapoolId: offer.itemId };
+  }
+  const url = offer.url?.trim();
+  if (!url) return null;
+
+  let host = '';
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return null;
+  }
+
+  const patch: ProductMappingPatch = {};
+  if (host.includes('ebay.')) {
+    patch.verifiedUrls = { ebay: url };
+  } else if (host.includes('bestbuy.')) {
+    patch.verifiedUrls = { bestbuy: url };
+  } else if (host.includes('walmart.')) {
+    patch.verifiedUrls = { walmart: url };
+  } else if (host.includes('amazon.')) {
+    patch.verifiedUrls = { amazon: url };
+    const asinMatch = url.match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})(?:[/?#]|$)/i);
+    if (asinMatch?.[1]) {
+      patch.asin = asinMatch[1].toUpperCase();
+    }
+  } else {
+    const existingLgs = currentMapping?.verifiedUrls?.lgs ?? [];
+    patch.verifiedUrls = {
+      lgs: existingLgs.includes(url) ? existingLgs : [...existingLgs, url],
+    };
+  }
+  return patch;
+}
+
 function renderOffersTable(offers: Offer[], tcgMarketPrice: number | null): void {
   offersTbody.replaceChildren();
   const { spread } = currentSettings;
@@ -419,6 +457,40 @@ function renderOffersTable(offers: Offer[], tcgMarketPrice: number | null): void
       cond.className = 'offer-cond';
       cond.textContent = offer.condition;
       metaLine.appendChild(cond);
+    }
+
+    if (!isExcluded && !isOos && offer.matchConfidence !== 'verified') {
+      const verifyPatch = buildVerifyPatchFromOffer(offer);
+      if (verifyPatch) {
+        const verifyBtn = document.createElement('button');
+        verifyBtn.type = 'button';
+        verifyBtn.className = 'btn-verify-row';
+        verifyBtn.textContent = '✓ Verify';
+        verifyBtn.title = 'Lock in this listing as a verified match (one click)';
+        verifyBtn.addEventListener('click', () => {
+          if (lastPanelState?.status !== 'ready') return;
+          verifyBtn.disabled = true;
+          verifyBtn.textContent = 'Saving...';
+          void chrome.runtime
+            .sendMessage({
+              type: 'SAVE_MAPPING',
+              productId: lastPanelState.context.productId,
+              patch: verifyPatch,
+            } satisfies ExtensionMessage)
+            .then((res) => {
+              const typed = res as { ok?: boolean; mapping?: ProductMapping } | undefined;
+              if (typed?.ok && typed.mapping) {
+                currentMapping = typed.mapping;
+                renderMappingBadge(currentMapping);
+              }
+            })
+            .catch(() => {
+              verifyBtn.disabled = false;
+              verifyBtn.textContent = '✓ Verify';
+            });
+        });
+        metaLine.appendChild(verifyBtn);
+      }
     }
     listingCell.appendChild(metaLine);
 
@@ -636,6 +708,20 @@ function renderContext(context: ProductContext, prices: PricesState): void {
   }
 
   renderMappingBadge(currentMapping);
+
+  const healedNoticeData =
+    prices.status === 'streaming' || prices.status === 'loaded'
+      ? prices.data.healedNotice
+      : null;
+  if (healedNoticeData) {
+    healNoticeText.textContent = `${healedNoticeData.reason} — fell back to title match.`;
+    healNotice.classList.remove('hidden');
+  } else if (currentMapping?.lastHealReason && !currentMapping.upc) {
+    healNoticeText.textContent = `${currentMapping.lastHealReason}.`;
+    healNotice.classList.remove('hidden');
+  } else {
+    healNotice.classList.add('hidden');
+  }
 
   metaChips.replaceChildren();
   appendChip(`ID #${context.productId}`, 'chip-id');

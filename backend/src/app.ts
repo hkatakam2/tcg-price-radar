@@ -524,7 +524,12 @@ export async function buildApp(
           raw.write(`event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`);
         },
         abortController.signal,
-        (patch) => mappingRepo.applyAutoEnrichment(productId, patch),
+        {
+          onEnrichment: (patch) => mappingRepo.applyAutoEnrichment(productId, patch),
+          onSelfHeal: (badUpc, reason) => mappingRepo.quarantineBadUpc(productId, badUpc, reason),
+          onUpcZeroHit: () => mappingRepo.recordUpcZeroHit(productId),
+          onUpcHit: () => mappingRepo.resetUpcZeroHits(productId),
+        },
       );
     } finally {
       closed = true;

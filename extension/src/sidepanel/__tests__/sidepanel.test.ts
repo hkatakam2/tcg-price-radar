@@ -388,4 +388,36 @@ describe('Side Panel Slice 3 & 4 UI', () => {
       patch: { asin: 'B08XXXXXX1' },
     });
   });
+
+  it('shows Auto-healed banner and supports one-click row verification', async () => {
+    const state = makeReadyState(150);
+    if (state.status === 'ready' && state.prices.status === 'loaded') {
+      state.prices.data.healedNotice = {
+        badValue: '0630509925568',
+        reason: 'Auto-resolved UPC 0630509925568 returned only outlier listings',
+        healedAt: new Date().toISOString(),
+      };
+    }
+
+    for (const listener of messageListeners) {
+      listener({ type: 'PANEL_STATE_UPDATED', payload: state });
+    }
+
+    const healNotice = document.getElementById('heal-notice')!;
+    expect(healNotice.classList.contains('hidden')).toBe(false);
+    expect(healNotice.textContent).toContain('0630509925568');
+
+    const verifyBtn = document.querySelector<HTMLButtonElement>('.btn-verify-row');
+    expect(verifyBtn).not.toBeNull();
+    sendMessageMock.mockClear();
+    verifyBtn!.click();
+    await Promise.resolve();
+
+    expect(sendMessageMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'SAVE_MAPPING',
+        productId: 238746,
+      }),
+    );
+  });
 });

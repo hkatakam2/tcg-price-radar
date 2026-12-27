@@ -23,7 +23,9 @@ export function createEbaySourceAdapter(options: EbaySourceAdapterOptions): Pric
         ? await options.client.searchBuyItNow(ctx.effectiveQuery, fetchLimit, signal, { gtin: upc })
         : await options.client.searchBuyItNow(ctx.effectiveQuery, fetchLimit, signal);
 
+      let usedUpcFallback = false;
       if (upc && result.offers.length === 0) {
+        usedUpcFallback = true;
         result = await options.client.searchBuyItNow(ctx.effectiveQuery, fetchLimit, signal);
       }
 
@@ -36,11 +38,19 @@ export function createEbaySourceAdapter(options: EbaySourceAdapterOptions): Pric
           )
         : result.offers;
 
+      const candidateUpcs =
+        result.discoveredGtins && result.discoveredGtins.length > 0
+          ? result.discoveredGtins
+          : result.discoveredGtin
+            ? [result.discoveredGtin]
+            : [];
+
       return {
         offers,
         fetchedAt: result.fetchedAt,
         env: result.source.env,
-        enrichment: result.discoveredGtin ? { upc: result.discoveredGtin } : undefined,
+        candidateUpcs: candidateUpcs.length > 0 ? candidateUpcs : undefined,
+        usedUpcFallback,
       };
     },
   };
