@@ -155,8 +155,8 @@ export async function buildApp(
       language,
     });
 
-    // Over-fetch slightly so post-fetch exclusions don't starve accepted results.
-    const fetchLimit = Math.min(Math.max(limit * 2, 20), 50);
+    // Over-fetch so post-fetch exclusions don't starve accepted results.
+    const fetchLimit = Math.min(Math.max(limit * 3, 30), 50);
     const result = await ebayClient.searchBuyItNow(effectiveQuery, fetchLimit);
 
     const evaluated = applyGuardrails(result.offers, {

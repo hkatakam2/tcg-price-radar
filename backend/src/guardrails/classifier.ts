@@ -14,7 +14,7 @@ export const LANGUAGE_LABELS: Record<ProductLanguage, string> = {
 };
 
 const LANGUAGE_PATTERNS: ReadonlyArray<{ lang: ProductLanguage; pattern: RegExp }> = [
-  { lang: 'ja', pattern: /\b(?:japanese|jpn|jp)\b|[\u3040-\u30ff]/i },
+  { lang: 'ja', pattern: /\b(?:japanese|japan|jpn|jp)\b|[\u3040-\u30ff]/i },
   { lang: 'ko', pattern: /\b(?:korean|kor|kr)\b|[\uac00-\ud7af]/i },
   {
     lang: 'zh',

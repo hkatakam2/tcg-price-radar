@@ -12,25 +12,45 @@ const BOX_TYPES = new Set<ProductType>([
 
 const BASE_NEGATIVES = ['-empty', '-proxy', '-repack', '-damaged'];
 
+const BOX_NEGATIVES = [
+  '-"booster pack"',
+  '-"single pack"',
+  '-single',
+  '-empty',
+  '-"box only"',
+  '-case',
+  '-lot',
+  '-proxy',
+  '-repack',
+  '-damaged',
+  '-bundle',
+  '-hanger',
+  '-code',
+  '-codes',
+  '-ptcgo',
+  '-protector',
+  '-protectors',
+];
+
 const TYPE_NEGATIVES: Record<ProductType, string[]> = {
-  booster_box: ['-"booster pack"', '-"single pack"', '-single', '-empty', '-"box only"', '-case', '-lot', '-proxy', '-repack', '-damaged'],
-  collector_booster_box: ['-"booster pack"', '-"single pack"', '-single', '-empty', '-"box only"', '-case', '-lot', '-proxy', '-repack', '-damaged'],
-  set_booster_box: ['-"booster pack"', '-"single pack"', '-single', '-empty', '-"box only"', '-case', '-lot', '-proxy', '-repack', '-damaged'],
-  draft_booster_box: ['-"booster pack"', '-"single pack"', '-single', '-empty', '-"box only"', '-case', '-lot', '-proxy', '-repack', '-damaged'],
-  play_booster_box: ['-"booster pack"', '-"single pack"', '-single', '-empty', '-"box only"', '-case', '-lot', '-proxy', '-repack', '-damaged'],
-  etb: ['-"box only"', '-empty', '-sleeves', '-dice', '-case', '-proxy', '-repack', '-damaged'],
-  bundle: ['-empty', '-"box only"', '-case', '-proxy', '-repack', '-damaged'],
-  commander_deck: ['-empty', '-"box only"', '-case', '-proxy', '-repack', '-damaged'],
+  booster_box: BOX_NEGATIVES,
+  collector_booster_box: BOX_NEGATIVES,
+  set_booster_box: BOX_NEGATIVES,
+  draft_booster_box: BOX_NEGATIVES,
+  play_booster_box: BOX_NEGATIVES,
+  etb: ['-"box only"', '-empty', '-sleeves', '-dice', '-case', '-proxy', '-repack', '-damaged', '-code', '-codes', '-ptcgo', '-protector', '-protectors'],
+  bundle: ['-empty', '-"box only"', '-case', '-proxy', '-repack', '-damaged', '-code', '-codes', '-ptcgo', '-protector', '-protectors'],
+  commander_deck: ['-empty', '-"box only"', '-case', '-proxy', '-repack', '-damaged', '-code', '-codes', '-ptcgo', '-protector', '-protectors'],
   single_pack: ['-empty', '-proxy', '-repack', '-damaged', '-case', '-"booster box"'],
   case: ['-empty', '-"box only"', '-single', '-proxy', '-repack', '-damaged'],
   unknown: [...BASE_NEGATIVES],
 };
 
 const LANGUAGE_NEGATIVES: Partial<Record<ProductLanguage, string[]>> = {
-  en: ['-japanese', '-jp', '-korean', '-chinese'],
+  en: ['-japanese', '-japan', '-jp', '-korean', '-chinese'],
   ja: ['-korean', '-chinese'],
-  ko: ['-japanese', '-jp', '-chinese'],
-  zh: ['-japanese', '-jp', '-korean'],
+  ko: ['-japanese', '-japan', '-jp', '-chinese'],
+  zh: ['-japanese', '-japan', '-jp', '-korean'],
 };
 
 function stripNegativePrefix(token: string): string {

@@ -266,4 +266,97 @@ describe('applyGuardrails', () => {
     expect(withZero[0]?.isOutlier).toBe(false);
     expect(withZero[0]?.outlierReason).toBeNull();
   });
+
+  it('catches real-world live eBay noise (multi-variation, Japan, codes, hangers, protectors) and keeps 1 X 151', () => {
+    const mh2Result = applyGuardrails(
+      [
+        makeOffer({
+          itemId: 'choose-your',
+          title: 'MTG SEALED BOOSTER BOXES **CHOOSE YOUR SET** Magic the Gathering [SLG]',
+          landedPrice: 339.99,
+        }),
+      ],
+      {
+        sourceTitle: 'Modern Horizons 2 Set Booster Box',
+        productType: 'set_booster_box',
+        language: 'en',
+        isSealed: true,
+        tcgMarketPrice: 440,
+      },
+    );
+    expect(mh2Result[0]?.filterStatus).toBe('excluded');
+    expect(mh2Result[0]?.excludeReason).toBe('Multi-variation / pick-your-item listing');
+
+    const mh3Result = applyGuardrails(
+      [
+        makeOffer({
+          itemId: 'japan-box',
+          title: 'MTG Magic The Gathering Modern Horizons 3 Collector Booster Japan New/Sealed BOX',
+          landedPrice: 766.56,
+        }),
+      ],
+      {
+        sourceTitle: 'Modern Horizons 3 Collector Booster Box',
+        productType: 'collector_booster_box',
+        language: 'en',
+        isSealed: true,
+        tcgMarketPrice: 420,
+      },
+    );
+    expect(mh3Result[0]?.filterStatus).toBe('excluded');
+    expect(mh3Result[0]?.excludeReason).toBe('Language mismatch (Japanese)');
+
+    const etbResult = applyGuardrails(
+      [
+        makeOffer({
+          itemId: 'ptcgo-code',
+          title: 'S&V 151 - Elite Trainer Box - Pokemon PTCGO - Online Code Card - eBay Message',
+          landedPrice: 1.92,
+        }),
+        makeOffer({
+          itemId: 'protector',
+          title: 'UV Resistant Pokemon Surging Sparks Elite Trainer Box Booster Bundle Protector',
+          landedPrice: 17.0,
+        }),
+        makeOffer({
+          itemId: 'valid-1x151',
+          title: '1 X 151 Elite Trainer Box Factory Sealed',
+          landedPrice: 145.0,
+        }),
+      ],
+      {
+        sourceTitle: 'Pokemon 151 Elite Trainer Box',
+        productType: 'etb',
+        language: 'en',
+        isSealed: true,
+        tcgMarketPrice: 150,
+      },
+    );
+    expect(etbResult.find((o) => o.itemId === 'ptcgo-code')?.excludeReason).toBe(
+      'Digital / online code card listing',
+    );
+    expect(etbResult.find((o) => o.itemId === 'protector')?.excludeReason).toBe(
+      'Protector / accessory listing',
+    );
+    expect(etbResult.find((o) => o.itemId === 'valid-1x151')?.filterStatus).toBe('accepted');
+
+    const hangerResult = applyGuardrails(
+      [
+        makeOffer({
+          itemId: 'hanger',
+          title: 'Pokemon Scarlet & Violet Surging Sparks Hanger Box - 3 Booster Packs New Sealed',
+          landedPrice: 39.0,
+        }),
+      ],
+      {
+        sourceTitle: 'Pokemon Surging Sparks Booster Box',
+        productType: 'booster_box',
+        language: 'en',
+        isSealed: true,
+        tcgMarketPrice: 220,
+      },
+    );
+    expect(hangerResult[0]?.filterStatus).toBe('excluded');
+    expect(hangerResult[0]?.excludeReason).toBe('Small pack / hanger box listing');
+  });
 });
