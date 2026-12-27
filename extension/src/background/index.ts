@@ -1,12 +1,23 @@
+import { normalizeBackendUrl } from '../shared/pricing';
 import {
+  DEFAULT_BACKEND_URL,
   isManageProductUrl,
+  type ApiErrorResponse,
   type ExtensionMessage,
+  type ExtensionSettings,
   type ExtractResponse,
   type PanelState,
+  type PriceLookupResponse,
+  type PricesState,
   type ProductContext,
 } from '../shared/types';
 
 const STORAGE_PREFIX = 'tab_context_';
+const SETTINGS_KEY = 'extension_settings';
+
+const tabPrices = new Map<number, PricesState>();
+const tabAbortControllers = new Map<number, AbortController>();
+const tabRequestSeq = new Map<number, number>();
 
 function storageKey(tabId: number): string {
   return `${STORAGE_PREFIX}${tabId}`;
@@ -26,6 +37,24 @@ chrome.runtime.onInstalled.addListener(() => {
   configureSidePanel();
 });
 
+async function loadSettings(): Promise<ExtensionSettings> {
+  try {
+    const stored = await chrome.storage.sync.get(SETTINGS_KEY);
+    const raw = stored[SETTINGS_KEY] as Partial<ExtensionSettings> | undefined;
+    const normalized = raw?.backendUrl ? normalizeBackendUrl(raw.backendUrl) : null;
+    return { backendUrl: normalized ?? DEFAULT_BACKEND_URL };
+  } catch {
+    return { backendUrl: DEFAULT_BACKEND_URL };
+  }
+}
+
+async function saveSettings(settings: ExtensionSettings): Promise<ExtensionSettings> {
+  const normalized = normalizeBackendUrl(settings.backendUrl) ?? DEFAULT_BACKEND_URL;
+  const clean: ExtensionSettings = { backendUrl: normalized };
+  await chrome.storage.sync.set({ [SETTINGS_KEY]: clean });
+  return clean;
+}
+
 async function saveTabContext(tabId: number, context: ProductContext): Promise<void> {
   await chrome.storage.session.set({ [storageKey(tabId)]: context });
 }
@@ -37,7 +66,18 @@ async function getTabContext(tabId: number): Promise<ProductContext | null> {
   return (value as ProductContext | undefined) ?? null;
 }
 
-async function clearTabContext(tabId: number): Promise<void> {
+function abortTabPriceFetch(tabId: number): void {
+  const controller = tabAbortControllers.get(tabId);
+  if (controller) {
+    controller.abort();
+    tabAbortControllers.delete(tabId);
+  }
+}
+
+async function clearTabState(tabId: number): Promise<void> {
+  abortTabPriceFetch(tabId);
+  tabPrices.delete(tabId);
+  tabRequestSeq.delete(tabId);
   await chrome.storage.session.remove(storageKey(tabId));
 }
 
@@ -58,6 +98,94 @@ async function isTabActiveInCurrentWindow(tabId: number): Promise<boolean> {
   return active?.id === tabId;
 }
 
+async function fetchPricesForTab(tabId: number, context: ProductContext): Promise<void> {
+  abortTabPriceFetch(tabId);
+
+  const nextSeq = (tabRequestSeq.get(tabId) ?? 0) + 1;
+  tabRequestSeq.set(tabId, nextSeq);
+
+  const title = context.title?.trim() ?? '';
+  if (!title) {
+    const errorState: PricesState = {
+      status: 'error',
+      code: 'MISSING_TITLE',
+      message: 'Product title could not be extracted from this page.',
+    };
+    tabPrices.set(tabId, errorState);
+    if (await isTabActiveInCurrentWindow(tabId)) {
+      broadcastPanelState({ status: 'ready', context, tabId, prices: errorState });
+    }
+    return;
+  }
+
+  const loadingState: PricesState = { status: 'loading' };
+  tabPrices.set(tabId, loadingState);
+  if (await isTabActiveInCurrentWindow(tabId)) {
+    broadcastPanelState({ status: 'ready', context, tabId, prices: loadingState });
+  }
+
+  const controller = new AbortController();
+  tabAbortControllers.set(tabId, controller);
+
+  let nextPrices: PricesState;
+  try {
+    const settings = await loadSettings();
+    const params = new URLSearchParams({
+      productId: String(context.productId),
+      title,
+    });
+    if (context.isSealed !== null) {
+      params.set('isSealed', String(context.isSealed));
+    }
+
+    const url = `${settings.backendUrl}/api/prices?${params.toString()}`;
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      let code = `HTTP_${response.status}`;
+      let message = `Backend returned HTTP ${response.status}.`;
+      try {
+        const body = (await response.json()) as Partial<ApiErrorResponse>;
+        if (body.error?.code) code = body.error.code;
+        if (body.error?.message) message = body.error.message;
+      } catch {
+        // Keep generic HTTP error message.
+      }
+      nextPrices = { status: 'error', code, message };
+    } else {
+      const data = (await response.json()) as PriceLookupResponse;
+      nextPrices = { status: 'loaded', data };
+    }
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      return;
+    }
+    const settings = await loadSettings();
+    nextPrices = {
+      status: 'error',
+      code: 'BACKEND_UNREACHABLE',
+      message: `Cannot reach backend at ${settings.backendUrl}. Make sure the server is running or update the URL in Settings.`,
+    };
+  } finally {
+    if (tabAbortControllers.get(tabId) === controller) {
+      tabAbortControllers.delete(tabId);
+    }
+  }
+
+  if (tabRequestSeq.get(tabId) !== nextSeq) {
+    return;
+  }
+
+  tabPrices.set(tabId, nextPrices);
+  if (await isTabActiveInCurrentWindow(tabId)) {
+    broadcastPanelState({ status: 'ready', context, tabId, prices: nextPrices });
+  }
+}
+
 async function requestExtractionFromTab(tabId: number): Promise<PanelState> {
   try {
     const response = (await chrome.tabs.sendMessage(tabId, {
@@ -66,7 +194,12 @@ async function requestExtractionFromTab(tabId: number): Promise<PanelState> {
 
     if (response?.ok && response.payload) {
       await saveTabContext(tabId, response.payload);
-      return { status: 'ready', context: response.payload, tabId };
+      return {
+        status: 'ready',
+        context: response.payload,
+        tabId,
+        prices: { status: 'loading' },
+      };
     }
 
     return {
@@ -102,8 +235,13 @@ async function syncTabToPanel(tabId: number, forceExtract = false): Promise<Pane
   if (!forceExtract) {
     const cached = await getTabContext(tabId);
     if (cached && cached.sourceUrl === tab.url) {
-      const readyState: PanelState = { status: 'ready', context: cached, tabId };
+      const existingPrices = tabPrices.get(tabId);
+      const prices: PricesState = existingPrices ?? { status: 'loading' };
+      const readyState: PanelState = { status: 'ready', context: cached, tabId, prices };
       broadcastPanelState(readyState);
+      if (!existingPrices) {
+        void fetchPricesForTab(tabId, cached);
+      }
       return readyState;
     }
   }
@@ -111,6 +249,9 @@ async function syncTabToPanel(tabId: number, forceExtract = false): Promise<Pane
   broadcastPanelState({ status: 'loading', tabId });
   const resultState = await requestExtractionFromTab(tabId);
   broadcastPanelState(resultState);
+  if (resultState.status === 'ready') {
+    void fetchPricesForTab(tabId, resultState.context);
+  }
   return resultState;
 }
 
@@ -123,9 +264,16 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
 
     void (async () => {
       await saveTabContext(tabId, message.payload);
+      tabPrices.delete(tabId);
       if (await isTabActiveInCurrentWindow(tabId)) {
-        broadcastPanelState({ status: 'ready', context: message.payload, tabId });
+        broadcastPanelState({
+          status: 'ready',
+          context: message.payload,
+          tabId,
+          prices: { status: 'loading' },
+        });
       }
+      void fetchPricesForTab(tabId, message.payload);
     })();
     return false;
   }
@@ -156,6 +304,48 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
     return true;
   }
 
+  if (message.type === 'REFRESH_PRICES') {
+    void (async () => {
+      const active = await getActiveTab();
+      if (!active?.id) {
+        sendResponse({ ok: false });
+        return;
+      }
+      const context = await getTabContext(active.id);
+      if (!context) {
+        await syncTabToPanel(active.id, true);
+        sendResponse({ ok: true });
+        return;
+      }
+      await fetchPricesForTab(active.id, context);
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
+
+  if (message.type === 'GET_SETTINGS') {
+    void (async () => {
+      const settings = await loadSettings();
+      sendResponse(settings);
+    })();
+    return true;
+  }
+
+  if (message.type === 'SAVE_SETTINGS') {
+    void (async () => {
+      const saved = await saveSettings(message.payload);
+      sendResponse({ ok: true, settings: saved });
+      const active = await getActiveTab();
+      if (active?.id) {
+        const context = await getTabContext(active.id);
+        if (context) {
+          void fetchPricesForTab(active.id, context);
+        }
+      }
+    })();
+    return true;
+  }
+
   return false;
 });
 
@@ -171,5 +361,5 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  void clearTabContext(tabId);
+  void clearTabState(tabId);
 });

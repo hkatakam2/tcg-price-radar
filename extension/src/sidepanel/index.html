@@ -15,17 +15,39 @@
           <span id="status-pill" class="status-pill status-neutral">Waiting</span>
         </div>
       </div>
-      <button id="refresh-btn" class="btn-secondary" type="button" title="Re-read the active TCGplayer page">
-        Re-read Page
-      </button>
+      <div class="header-actions">
+        <button id="settings-btn" class="btn-icon" type="button" title="Backend settings" aria-expanded="false" aria-controls="settings-panel">
+          ⚙
+        </button>
+        <button id="refresh-btn" class="btn-secondary" type="button" title="Re-read the active TCGplayer page">
+          Re-read
+        </button>
+      </div>
     </header>
+
+    <section id="settings-panel" class="settings-panel hidden" aria-label="Backend settings">
+      <div class="section-label">Backend API URL</div>
+      <div class="settings-row">
+        <input
+          id="backend-url-input"
+          class="text-input"
+          type="url"
+          placeholder="http://localhost:3001"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button id="settings-save-btn" class="btn-primary" type="button">Save</button>
+        <button id="settings-reset-btn" class="btn-secondary" type="button">Reset</button>
+      </div>
+      <div id="settings-feedback" class="settings-feedback hidden" role="status"></div>
+    </section>
 
     <main class="app-main">
       <!-- Unsupported page state -->
       <section id="view-unsupported" class="card state-card hidden" aria-live="polite">
         <h2>Open a Manage Product Page</h2>
         <p class="muted">
-          Navigate to a TCGplayer Seller Portal product management page to inspect product context and reference prices.
+          Navigate to a TCGplayer Seller Portal product management page to inspect product context and live eBay prices.
         </p>
         <code class="url-pattern">store.tcgplayer.com/admin/product/manage/&lt;id&gt;</code>
       </section>
@@ -88,29 +110,45 @@
 
         <section class="card">
           <div class="section-header-row">
-            <span class="section-label">External Marketplaces</span>
-            <span class="slice-badge">Coming in Slice 2</span>
+            <div class="header-label-group">
+              <span class="section-label">External Marketplaces</span>
+              <span id="source-meta-badge" class="slice-badge hidden"></span>
+            </div>
+            <button id="refresh-prices-btn" class="btn-secondary btn-compact" type="button" title="Fetch fresh prices from backend">
+              Refresh
+            </button>
           </div>
-          <table class="offers-table" aria-label="External marketplace offers placeholder">
+
+          <div id="prices-loading" class="inline-state hidden" aria-live="polite">
+            <div class="spinner spinner-sm" aria-hidden="true"></div>
+            <span class="muted-inline">Fetching eBay Buy It Now offers...</span>
+          </div>
+
+          <div id="prices-error" class="prices-error hidden" role="alert">
+            <div class="prices-error-text">
+              <strong id="prices-error-code">Error</strong>
+              <p id="prices-error-message"></p>
+            </div>
+            <button id="prices-retry-btn" class="btn-secondary btn-compact" type="button">Retry</button>
+          </div>
+
+          <div id="prices-empty" class="inline-state hidden">
+            <p class="empty-title">No Buy It Now offers found</p>
+            <p class="empty-sub">No matching New fixed-price eBay listings were returned.</p>
+          </div>
+
+          <table id="offers-table" class="offers-table hidden" aria-label="External marketplace offers">
             <thead>
               <tr>
-                <th>Source</th>
+                <th>Listing</th>
                 <th>Landed</th>
                 <th>Delta</th>
-                <th>Stock</th>
               </tr>
             </thead>
-            <tbody>
-              <tr class="empty-row">
-                <td colspan="4">
-                  <p class="empty-title">No external lookups yet</p>
-                  <p class="empty-sub">
-                    Live eBay Buy It Now, Mana Pool, and big-box retail comparisons will appear here starting in Slice 2.
-                  </p>
-                </td>
-              </tr>
-            </tbody>
+            <tbody id="offers-tbody"></tbody>
           </table>
+
+          <div id="prices-footer" class="prices-footer hidden"></div>
         </section>
 
         <footer class="app-footer">

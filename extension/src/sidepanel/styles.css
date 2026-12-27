@@ -425,3 +425,238 @@ button:disabled {
   color: var(--text-muted);
   padding: 2px 4px 8px;
 }
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-icon {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  padding: 0;
+}
+
+.btn-icon:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.btn-compact {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+.settings-panel {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 10px 14px;
+}
+
+.settings-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.text-input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  border-radius: 7px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.text-input:focus {
+  outline: 2px solid var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.settings-feedback {
+  margin-top: 6px;
+  font-size: 11px;
+}
+
+.settings-feedback-ok {
+  color: var(--accent-text);
+}
+
+.settings-feedback-error {
+  color: var(--danger-text);
+}
+
+.header-label-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.badge-sandbox {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  border-color: var(--warn-border);
+}
+
+.badge-live {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: transparent;
+}
+
+.badge-mock {
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+}
+
+.inline-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px 8px;
+  text-align: center;
+  flex-direction: column;
+}
+
+.spinner-sm {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.muted-inline {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.prices-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--danger-bg);
+  color: var(--danger-text);
+  font-size: 12px;
+}
+
+.prices-error-text p {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.offers-table td {
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.offers-table tr:last-child td {
+  border-bottom: none;
+}
+
+.offer-row-cheaper {
+  background: rgba(16, 185, 129, 0.06);
+}
+
+.col-listing {
+  max-width: 170px;
+}
+
+.col-num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.offer-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 2px;
+}
+
+.source-tag {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.offer-cond {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.offer-title-link {
+  display: block;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 11px;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.offer-title-link:hover {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
+.offer-landed {
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.offer-sub {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+
+.offer-sub-warn {
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+.delta-cheaper {
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.delta-higher {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.prices-footer {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  text-align: right;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+

@@ -1,4 +1,13 @@
-import type { ExtensionMessage, PanelState, ProductContext } from '../shared/types';
+import { computeDelta, normalizeBackendUrl } from '../shared/pricing';
+import {
+  DEFAULT_BACKEND_URL,
+  type ExtensionMessage,
+  type ExtensionSettings,
+  type Offer,
+  type PanelState,
+  type PricesState,
+  type ProductContext,
+} from '../shared/types';
 
 function mustGetEl<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -9,6 +18,13 @@ function mustGetEl<T extends HTMLElement>(id: string): T {
 const statusPill = mustGetEl<HTMLSpanElement>('status-pill');
 const refreshBtn = mustGetEl<HTMLButtonElement>('refresh-btn');
 const retryBtn = mustGetEl<HTMLButtonElement>('retry-btn');
+
+const settingsBtn = mustGetEl<HTMLButtonElement>('settings-btn');
+const settingsPanel = mustGetEl<HTMLElement>('settings-panel');
+const backendUrlInput = mustGetEl<HTMLInputElement>('backend-url-input');
+const settingsSaveBtn = mustGetEl<HTMLButtonElement>('settings-save-btn');
+const settingsResetBtn = mustGetEl<HTMLButtonElement>('settings-reset-btn');
+const settingsFeedback = mustGetEl<HTMLDivElement>('settings-feedback');
 
 const viewUnsupported = mustGetEl<HTMLElement>('view-unsupported');
 const viewLoading = mustGetEl<HTMLElement>('view-loading');
@@ -30,9 +46,31 @@ const priceMedian = mustGetEl<HTMLSpanElement>('price-median');
 const priceHigh = mustGetEl<HTMLSpanElement>('price-high');
 const extractedAt = mustGetEl<HTMLSpanElement>('extracted-at');
 
+const sourceMetaBadge = mustGetEl<HTMLSpanElement>('source-meta-badge');
+const refreshPricesBtn = mustGetEl<HTMLButtonElement>('refresh-prices-btn');
+const pricesLoading = mustGetEl<HTMLDivElement>('prices-loading');
+const pricesError = mustGetEl<HTMLDivElement>('prices-error');
+const pricesErrorCode = mustGetEl<HTMLElement>('prices-error-code');
+const pricesErrorMessage = mustGetEl<HTMLParagraphElement>('prices-error-message');
+const pricesRetryBtn = mustGetEl<HTMLButtonElement>('prices-retry-btn');
+const pricesEmpty = mustGetEl<HTMLDivElement>('prices-empty');
+const offersTable = mustGetEl<HTMLTableElement>('offers-table');
+const offersTbody = mustGetEl<HTMLTableSectionElement>('offers-tbody');
+const pricesFooter = mustGetEl<HTMLDivElement>('prices-footer');
+
 function formatMoney(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '—';
   return `$${value.toFixed(2)}`;
+}
+
+function formatSignedMoney(value: number): string {
+  const abs = Math.abs(value).toFixed(2);
+  return value < 0 ? `-$${abs}` : value > 0 ? `+$${abs}` : '$0.00';
+}
+
+function formatSignedPercent(value: number): string {
+  const abs = Math.abs(value).toFixed(1);
+  return value < 0 ? `-${abs}%` : value > 0 ? `+${abs}%` : '0.0%';
 }
 
 function formatTime(iso: string): string {
@@ -60,7 +98,137 @@ function appendChip(text: string, extraClass?: string): void {
   metaChips.appendChild(chip);
 }
 
-function renderContext(context: ProductContext): void {
+function formatShippingSub(offer: Offer): string {
+  if (offer.shippingUnknown || offer.shippingPrice === null) {
+    return `${formatMoney(offer.itemPrice)} · Ship unknown`;
+  }
+  if (offer.shippingPrice === 0) {
+    return `${formatMoney(offer.itemPrice)} + Free ship`;
+  }
+  return `${formatMoney(offer.itemPrice)} + ${formatMoney(offer.shippingPrice)}`;
+}
+
+function renderOffersTable(offers: Offer[], tcgMarketPrice: number | null): void {
+  offersTbody.replaceChildren();
+
+  for (const offer of offers) {
+    const row = document.createElement('tr');
+    const delta = computeDelta(offer.landedPrice, tcgMarketPrice);
+    if (delta?.isCheaper) {
+      row.classList.add('offer-row-cheaper');
+    }
+
+    // Listing column (source tag + truncated clickable title with tooltip)
+    const listingCell = document.createElement('td');
+    listingCell.className = 'col-listing';
+
+    const metaLine = document.createElement('div');
+    metaLine.className = 'offer-meta';
+    const sourceBadge = document.createElement('span');
+    sourceBadge.className = 'source-tag';
+    sourceBadge.textContent = offer.sourceLabel;
+    metaLine.appendChild(sourceBadge);
+
+    if (offer.condition) {
+      const cond = document.createElement('span');
+      cond.className = 'offer-cond';
+      cond.textContent = offer.condition;
+      metaLine.appendChild(cond);
+    }
+    listingCell.appendChild(metaLine);
+
+    const link = document.createElement('a');
+    link.className = 'offer-title-link';
+    link.href = offer.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.title = offer.title;
+    link.textContent = offer.title;
+    listingCell.appendChild(link);
+
+    // Landed price column
+    const landedCell = document.createElement('td');
+    landedCell.className = 'col-num';
+    const landedMain = document.createElement('div');
+    landedMain.className = 'offer-landed';
+    landedMain.textContent = formatMoney(offer.landedPrice);
+    const landedSub = document.createElement('div');
+    landedSub.className = offer.shippingUnknown ? 'offer-sub offer-sub-warn' : 'offer-sub';
+    landedSub.textContent = formatShippingSub(offer);
+    landedCell.append(landedMain, landedSub);
+
+    // Delta column
+    const deltaCell = document.createElement('td');
+    deltaCell.className = 'col-num';
+    if (delta) {
+      const deltaMain = document.createElement('div');
+      deltaMain.className = delta.isCheaper ? 'delta-cheaper' : 'delta-higher';
+      deltaMain.textContent = formatSignedMoney(delta.dollarDelta);
+      const deltaSub = document.createElement('div');
+      deltaSub.className = delta.isCheaper ? 'offer-sub delta-cheaper' : 'offer-sub';
+      deltaSub.textContent = formatSignedPercent(delta.percentDelta);
+      deltaCell.append(deltaMain, deltaSub);
+    } else {
+      deltaCell.textContent = '—';
+      deltaCell.classList.add('offer-sub');
+    }
+
+    row.append(listingCell, landedCell, deltaCell);
+    offersTbody.appendChild(row);
+  }
+}
+
+function renderPrices(prices: PricesState, tcgMarketPrice: number | null): void {
+  pricesLoading.classList.add('hidden');
+  pricesError.classList.add('hidden');
+  pricesEmpty.classList.add('hidden');
+  offersTable.classList.add('hidden');
+  pricesFooter.classList.add('hidden');
+  sourceMetaBadge.classList.add('hidden');
+
+  refreshPricesBtn.disabled = prices.status === 'loading';
+  refreshPricesBtn.textContent = prices.status === 'loading' ? 'Loading...' : 'Refresh';
+
+  if (prices.status === 'idle' || prices.status === 'loading') {
+    pricesLoading.classList.remove('hidden');
+    return;
+  }
+
+  if (prices.status === 'error') {
+    pricesErrorCode.textContent = prices.code;
+    pricesErrorMessage.textContent = prices.message;
+    pricesError.classList.remove('hidden');
+    return;
+  }
+
+  const { data } = prices;
+  const modeLabel =
+    data.source.mode === 'mock'
+      ? 'eBay BIN · Mock'
+      : data.source.env === 'sandbox'
+        ? 'eBay BIN · Sandbox'
+        : 'eBay BIN · Live';
+  sourceMetaBadge.textContent = modeLabel;
+  sourceMetaBadge.className =
+    data.source.mode === 'mock'
+      ? 'slice-badge badge-mock'
+      : data.source.env === 'sandbox'
+        ? 'slice-badge badge-sandbox'
+        : 'slice-badge badge-live';
+  sourceMetaBadge.classList.remove('hidden');
+
+  if (data.offers.length === 0) {
+    pricesEmpty.classList.remove('hidden');
+  } else {
+    renderOffersTable(data.offers, tcgMarketPrice);
+    offersTable.classList.remove('hidden');
+  }
+
+  pricesFooter.textContent = `${data.offers.length} offer${data.offers.length === 1 ? '' : 's'} · ${data.source.latencyMs}ms · Updated ${formatTime(data.fetchedAt)}`;
+  pricesFooter.classList.remove('hidden');
+}
+
+function renderContext(context: ProductContext, prices: PricesState): void {
   productTitle.textContent = context.title ?? '—';
 
   metaChips.replaceChildren();
@@ -121,6 +289,8 @@ function renderContext(context: ProductContext): void {
   priceMedian.textContent = formatMoney(context.tcgMedianPrice);
   priceHigh.textContent = formatMoney(context.tcgHighPrice);
 
+  renderPrices(prices, context.tcgMarketPrice);
+
   extractedAt.textContent = `Extracted at ${formatTime(context.extractedAt)}`;
   setVisibleView('ready');
 }
@@ -144,9 +314,55 @@ function renderState(state: PanelState): void {
       refreshBtn.disabled = false;
       break;
     case 'ready':
-      renderContext(state.context);
+      renderContext(state.context, state.prices);
       refreshBtn.disabled = false;
       break;
+  }
+}
+
+function showSettingsFeedback(message: string, isError = false): void {
+  settingsFeedback.textContent = message;
+  settingsFeedback.className = isError
+    ? 'settings-feedback settings-feedback-error'
+    : 'settings-feedback settings-feedback-ok';
+  settingsFeedback.classList.remove('hidden');
+}
+
+async function loadSettingsIntoForm(): Promise<void> {
+  try {
+    const settings = (await chrome.runtime.sendMessage({
+      type: 'GET_SETTINGS',
+    } satisfies ExtensionMessage)) as ExtensionSettings | undefined;
+    backendUrlInput.value = settings?.backendUrl ?? DEFAULT_BACKEND_URL;
+  } catch {
+    backendUrlInput.value = DEFAULT_BACKEND_URL;
+  }
+}
+
+async function saveBackendUrl(rawUrl: string): Promise<void> {
+  const normalized = normalizeBackendUrl(rawUrl);
+  if (!normalized) {
+    showSettingsFeedback('Enter a valid http:// or https:// backend URL.', true);
+    return;
+  }
+
+  settingsSaveBtn.disabled = true;
+  try {
+    const response = (await chrome.runtime.sendMessage({
+      type: 'SAVE_SETTINGS',
+      payload: { backendUrl: normalized },
+    } satisfies ExtensionMessage)) as { ok: boolean; settings?: ExtensionSettings } | undefined;
+
+    if (response?.ok) {
+      backendUrlInput.value = response.settings?.backendUrl ?? normalized;
+      showSettingsFeedback('Saved. Refreshing prices...');
+    } else {
+      showSettingsFeedback('Could not save settings.', true);
+    }
+  } catch {
+    showSettingsFeedback('Failed to reach extension service worker.', true);
+  } finally {
+    settingsSaveBtn.disabled = false;
   }
 }
 
@@ -184,7 +400,20 @@ async function triggerReExtract(): Promise<void> {
       message: 'Reload the TCGplayer tab to connect TCG Price Radar.',
     });
   } finally {
-    refreshBtn.textContent = 'Re-read Page';
+    refreshBtn.textContent = 'Re-read';
+  }
+}
+
+async function triggerPriceRefresh(): Promise<void> {
+  refreshPricesBtn.disabled = true;
+  refreshPricesBtn.textContent = 'Loading...';
+  try {
+    await chrome.runtime.sendMessage({
+      type: 'REFRESH_PRICES',
+    } satisfies ExtensionMessage);
+  } catch {
+    refreshPricesBtn.disabled = false;
+    refreshPricesBtn.textContent = 'Refresh';
   }
 }
 
@@ -194,12 +423,38 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage) => {
   }
 });
 
+settingsBtn.addEventListener('click', () => {
+  const isHidden = settingsPanel.classList.toggle('hidden');
+  settingsBtn.setAttribute('aria-expanded', String(!isHidden));
+  if (!isHidden) {
+    settingsFeedback.classList.add('hidden');
+    void loadSettingsIntoForm();
+  }
+});
+
+settingsSaveBtn.addEventListener('click', () => {
+  void saveBackendUrl(backendUrlInput.value);
+});
+
+settingsResetBtn.addEventListener('click', () => {
+  backendUrlInput.value = DEFAULT_BACKEND_URL;
+  void saveBackendUrl(DEFAULT_BACKEND_URL);
+});
+
 refreshBtn.addEventListener('click', () => {
   void triggerReExtract();
 });
 
 retryBtn.addEventListener('click', () => {
   void triggerReExtract();
+});
+
+refreshPricesBtn.addEventListener('click', () => {
+  void triggerPriceRefresh();
+});
+
+pricesRetryBtn.addEventListener('click', () => {
+  void triggerPriceRefresh();
 });
 
 void requestActiveState();

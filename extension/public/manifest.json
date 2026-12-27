@@ -9,7 +9,12 @@
     "storage"
   ],
   "host_permissions": [
-    "https://store.tcgplayer.com/admin/product/manage/*"
+    "https://store.tcgplayer.com/admin/product/manage/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
   ],
   "icons": {
     "16": "icons/icon16.png",
