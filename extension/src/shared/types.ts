@@ -20,6 +20,33 @@ export interface ProductContext {
 
 export type OfferSource = 'ebay_bin';
 
+export type ProductType =
+  | 'booster_box'
+  | 'collector_booster_box'
+  | 'set_booster_box'
+  | 'draft_booster_box'
+  | 'play_booster_box'
+  | 'bundle'
+  | 'commander_deck'
+  | 'single_pack'
+  | 'case'
+  | 'etb'
+  | 'unknown';
+
+export type ProductLanguage =
+  | 'en'
+  | 'ja'
+  | 'ko'
+  | 'zh'
+  | 'de'
+  | 'fr'
+  | 'es'
+  | 'it'
+  | 'pt'
+  | 'ru';
+
+export type OfferFilterStatus = 'accepted' | 'excluded';
+
 export interface Offer {
   source: OfferSource;
   sourceLabel: string;
@@ -35,6 +62,17 @@ export interface Offer {
   url: string;
   matchConfidence: 'title' | 'catalog' | 'upc' | 'verified';
   fetchedAt: string;
+  isOutlier: boolean;
+  outlierReason: string | null;
+  filterStatus: OfferFilterStatus;
+  excludeReason: string | null;
+}
+
+export interface LookupClassification {
+  productType: ProductType;
+  language: ProductLanguage;
+  effectiveQuery: string;
+  negativeKeywords: string[];
 }
 
 export interface SourceMeta {
@@ -49,6 +87,8 @@ export interface SourceMeta {
 export interface PriceLookupResponse {
   productId: number;
   query: string;
+  classification: LookupClassification;
+  filteredCount: number;
   offers: Offer[];
   source: SourceMeta;
   fetchedAt: string;
@@ -67,11 +107,41 @@ export type PricesState =
   | { status: 'loaded'; data: PriceLookupResponse }
   | { status: 'error'; code: string; message: string };
 
+export interface SpreadConfig {
+  tcgFeePct: number;
+  paymentFeePct: number;
+  paymentFixedFee: number;
+  outboundShipping: number;
+  buyerTaxPct: number;
+  minSpreadDollars: number;
+  minSpreadPct: number;
+  outlierThresholdPct: number;
+  showNetSpread: boolean;
+}
+
+export const DEFAULT_SPREAD_CONFIG: SpreadConfig = {
+  tcgFeePct: 10.25,
+  paymentFeePct: 2.5,
+  paymentFixedFee: 0.3,
+  outboundShipping: 8.5,
+  buyerTaxPct: 0,
+  minSpreadDollars: 10,
+  minSpreadPct: 10,
+  outlierThresholdPct: 40,
+  showNetSpread: false,
+};
+
 export interface ExtensionSettings {
   backendUrl: string;
+  spread: SpreadConfig;
 }
 
 export const DEFAULT_BACKEND_URL = 'http://localhost:3001';
+
+export const DEFAULT_EXTENSION_SETTINGS: ExtensionSettings = {
+  backendUrl: DEFAULT_BACKEND_URL,
+  spread: { ...DEFAULT_SPREAD_CONFIG },
+};
 
 export type PanelState =
   | { status: 'ready'; context: ProductContext; tabId: number; prices: PricesState }
@@ -85,7 +155,7 @@ export type ExtensionMessage =
   | { type: 'REFRESH_PRICES' }
   | { type: 'GET_ACTIVE_STATE' }
   | { type: 'GET_SETTINGS' }
-  | { type: 'SAVE_SETTINGS'; payload: ExtensionSettings }
+  | { type: 'SAVE_SETTINGS'; payload: Partial<Omit<ExtensionSettings, 'spread'>> & { spread?: Partial<SpreadConfig> } }
   | { type: 'PANEL_STATE_UPDATED'; payload: PanelState };
 
 export interface ExtractResponse {

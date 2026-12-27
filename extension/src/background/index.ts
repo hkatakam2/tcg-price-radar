@@ -1,6 +1,7 @@
-import { normalizeBackendUrl } from '../shared/pricing';
+import { normalizeBackendUrl, sanitizeSpreadConfig } from '../shared/pricing';
 import {
   DEFAULT_BACKEND_URL,
+  DEFAULT_EXTENSION_SETTINGS,
   isManageProductUrl,
   type ApiErrorResponse,
   type ExtensionMessage,
@@ -10,6 +11,7 @@ import {
   type PriceLookupResponse,
   type PricesState,
   type ProductContext,
+  type SpreadConfig,
 } from '../shared/types';
 
 const STORAGE_PREFIX = 'tab_context_';
@@ -42,17 +44,36 @@ async function loadSettings(): Promise<ExtensionSettings> {
     const stored = await chrome.storage.sync.get(SETTINGS_KEY);
     const raw = stored[SETTINGS_KEY] as Partial<ExtensionSettings> | undefined;
     const normalized = raw?.backendUrl ? normalizeBackendUrl(raw.backendUrl) : null;
-    return { backendUrl: normalized ?? DEFAULT_BACKEND_URL };
+    return {
+      backendUrl: normalized ?? DEFAULT_BACKEND_URL,
+      spread: sanitizeSpreadConfig(raw?.spread),
+    };
   } catch {
-    return { backendUrl: DEFAULT_BACKEND_URL };
+    return {
+      backendUrl: DEFAULT_EXTENSION_SETTINGS.backendUrl,
+      spread: { ...DEFAULT_EXTENSION_SETTINGS.spread },
+    };
   }
 }
 
-async function saveSettings(settings: ExtensionSettings): Promise<ExtensionSettings> {
-  const normalized = normalizeBackendUrl(settings.backendUrl) ?? DEFAULT_BACKEND_URL;
-  const clean: ExtensionSettings = { backendUrl: normalized };
+async function saveSettings(
+  incoming: Partial<Omit<ExtensionSettings, 'spread'>> & { spread?: Partial<SpreadConfig> },
+): Promise<{ previous: ExtensionSettings; saved: ExtensionSettings }> {
+  const previous = await loadSettings();
+  const normalized =
+    incoming.backendUrl !== undefined
+      ? (normalizeBackendUrl(incoming.backendUrl) ?? DEFAULT_BACKEND_URL)
+      : previous.backendUrl;
+
+  const clean: ExtensionSettings = {
+    backendUrl: normalized,
+    spread: sanitizeSpreadConfig({
+      ...previous.spread,
+      ...incoming.spread,
+    }),
+  };
   await chrome.storage.sync.set({ [SETTINGS_KEY]: clean });
-  return clean;
+  return { previous, saved: clean };
 }
 
 async function saveTabContext(tabId: number, context: ProductContext): Promise<void> {
@@ -133,9 +154,13 @@ async function fetchPricesForTab(tabId: number, context: ProductContext): Promis
     const params = new URLSearchParams({
       productId: String(context.productId),
       title,
+      outlierThresholdPct: String(settings.spread.outlierThresholdPct),
     });
     if (context.isSealed !== null) {
       params.set('isSealed', String(context.isSealed));
+    }
+    if (context.tcgMarketPrice !== null && context.tcgMarketPrice > 0) {
+      params.set('tcgMarketPrice', String(context.tcgMarketPrice));
     }
 
     const url = `${settings.backendUrl}/api/prices?${params.toString()}`;
@@ -333,13 +358,20 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
 
   if (message.type === 'SAVE_SETTINGS') {
     void (async () => {
-      const saved = await saveSettings(message.payload);
-      sendResponse({ ok: true, settings: saved });
-      const active = await getActiveTab();
-      if (active?.id) {
-        const context = await getTabContext(active.id);
-        if (context) {
-          void fetchPricesForTab(active.id, context);
+      const { previous, saved } = await saveSettings(message.payload);
+      const needsRefetch =
+        previous.backendUrl !== saved.backendUrl ||
+        previous.spread.outlierThresholdPct !== saved.spread.outlierThresholdPct;
+
+      sendResponse({ ok: true, settings: saved, refetched: needsRefetch });
+
+      if (needsRefetch) {
+        const active = await getActiveTab();
+        if (active?.id) {
+          const context = await getTabContext(active.id);
+          if (context) {
+            void fetchPricesForTab(active.id, context);
+          }
         }
       }
     })();

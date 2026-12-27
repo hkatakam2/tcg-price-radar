@@ -1,6 +1,14 @@
-import { computeDelta, normalizeBackendUrl } from '../shared/pricing';
+import {
+  computeDelta,
+  computeNetSpread,
+  evaluateOutlier,
+  normalizeBackendUrl,
+  sanitizeSpreadConfig,
+} from '../shared/pricing';
 import {
   DEFAULT_BACKEND_URL,
+  DEFAULT_EXTENSION_SETTINGS,
+  DEFAULT_SPREAD_CONFIG,
   type ExtensionMessage,
   type ExtensionSettings,
   type Offer,
@@ -22,6 +30,14 @@ const retryBtn = mustGetEl<HTMLButtonElement>('retry-btn');
 const settingsBtn = mustGetEl<HTMLButtonElement>('settings-btn');
 const settingsPanel = mustGetEl<HTMLElement>('settings-panel');
 const backendUrlInput = mustGetEl<HTMLInputElement>('backend-url-input');
+const cfgTcgFee = mustGetEl<HTMLInputElement>('cfg-tcg-fee');
+const cfgPayFee = mustGetEl<HTMLInputElement>('cfg-pay-fee');
+const cfgPayFixed = mustGetEl<HTMLInputElement>('cfg-pay-fixed');
+const cfgOutboundShip = mustGetEl<HTMLInputElement>('cfg-outbound-ship');
+const cfgBuyerTax = mustGetEl<HTMLInputElement>('cfg-buyer-tax');
+const cfgOutlierPct = mustGetEl<HTMLInputElement>('cfg-outlier-pct');
+const cfgMinDollars = mustGetEl<HTMLInputElement>('cfg-min-dollars');
+const cfgMinPct = mustGetEl<HTMLInputElement>('cfg-min-pct');
 const settingsSaveBtn = mustGetEl<HTMLButtonElement>('settings-save-btn');
 const settingsResetBtn = mustGetEl<HTMLButtonElement>('settings-reset-btn');
 const settingsFeedback = mustGetEl<HTMLDivElement>('settings-feedback');
@@ -48,6 +64,12 @@ const extractedAt = mustGetEl<HTMLSpanElement>('extracted-at');
 
 const sourceMetaBadge = mustGetEl<HTMLSpanElement>('source-meta-badge');
 const refreshPricesBtn = mustGetEl<HTMLButtonElement>('refresh-prices-btn');
+const summaryBar = mustGetEl<HTMLDivElement>('summary-bar');
+const toggleNetSpread = mustGetEl<HTMLInputElement>('toggle-net-spread');
+const toggleFilteredWrap = mustGetEl<HTMLLabelElement>('toggle-filtered-wrap');
+const toggleShowFiltered = mustGetEl<HTMLInputElement>('toggle-show-filtered');
+const toggleFilteredLabel = mustGetEl<HTMLSpanElement>('toggle-filtered-label');
+const marketMissingNotice = mustGetEl<HTMLDivElement>('market-missing-notice');
 const pricesLoading = mustGetEl<HTMLDivElement>('prices-loading');
 const pricesError = mustGetEl<HTMLDivElement>('prices-error');
 const pricesErrorCode = mustGetEl<HTMLElement>('prices-error-code');
@@ -55,8 +77,16 @@ const pricesErrorMessage = mustGetEl<HTMLParagraphElement>('prices-error-message
 const pricesRetryBtn = mustGetEl<HTMLButtonElement>('prices-retry-btn');
 const pricesEmpty = mustGetEl<HTMLDivElement>('prices-empty');
 const offersTable = mustGetEl<HTMLTableElement>('offers-table');
+const offersDeltaHeader = mustGetEl<HTMLTableCellElement>('offers-delta-header');
 const offersTbody = mustGetEl<HTMLTableSectionElement>('offers-tbody');
 const pricesFooter = mustGetEl<HTMLDivElement>('prices-footer');
+
+let currentSettings: ExtensionSettings = {
+  backendUrl: DEFAULT_EXTENSION_SETTINGS.backendUrl,
+  spread: { ...DEFAULT_SPREAD_CONFIG },
+};
+let lastPanelState: PanelState | null = null;
+let showFilteredOffers = false;
 
 function formatMoney(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '—';
@@ -77,6 +107,10 @@ function formatTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function formatProductTypeLabel(productType: string): string {
+  return productType.replace(/_/g, ' ');
 }
 
 function setVisibleView(target: 'unsupported' | 'loading' | 'error' | 'ready'): void {
@@ -108,17 +142,72 @@ function formatShippingSub(offer: Offer): string {
   return `${formatMoney(offer.itemPrice)} + ${formatMoney(offer.shippingPrice)}`;
 }
 
+function populateSettingsInputs(settings: ExtensionSettings): void {
+  backendUrlInput.value = settings.backendUrl;
+  cfgTcgFee.value = String(settings.spread.tcgFeePct);
+  cfgPayFee.value = String(settings.spread.paymentFeePct);
+  cfgPayFixed.value = String(settings.spread.paymentFixedFee);
+  cfgOutboundShip.value = String(settings.spread.outboundShipping);
+  cfgBuyerTax.value = String(settings.spread.buyerTaxPct);
+  cfgOutlierPct.value = String(settings.spread.outlierThresholdPct);
+  cfgMinDollars.value = String(settings.spread.minSpreadDollars);
+  cfgMinPct.value = String(settings.spread.minSpreadPct);
+  toggleNetSpread.checked = settings.spread.showNetSpread;
+}
+
+function readSettingsNumber(input: HTMLInputElement, fallback: number): number {
+  const parsed = Number.parseFloat(input.value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 function renderOffersTable(offers: Offer[], tcgMarketPrice: number | null): void {
   offersTbody.replaceChildren();
+  const { spread } = currentSettings;
+  const netMode = spread.showNetSpread;
+  offersDeltaHeader.textContent = netMode ? 'Net Spread' : 'Delta';
 
-  for (const offer of offers) {
+  const accepted = offers
+    .filter((offer) => offer.filterStatus !== 'excluded')
+    .map((offer) => {
+      const outlier = evaluateOutlier(offer.landedPrice, tcgMarketPrice, spread.outlierThresholdPct);
+      return { offer, isOutlier: outlier.isOutlier, outlierReason: outlier.outlierReason };
+    })
+    .sort((a, b) => {
+      if (a.isOutlier !== b.isOutlier) return a.isOutlier ? 1 : -1;
+      if (a.offer.landedPrice !== b.offer.landedPrice) {
+        return a.offer.landedPrice - b.offer.landedPrice;
+      }
+      return a.offer.itemPrice - b.offer.itemPrice;
+    });
+
+  const excluded = showFilteredOffers
+    ? offers.filter((offer) => offer.filterStatus === 'excluded')
+    : [];
+
+  const rowsToRender = [
+    ...accepted.map((item) => ({ ...item, isExcluded: false })),
+    ...excluded.map((offer) => ({
+      offer,
+      isOutlier: false,
+      outlierReason: null,
+      isExcluded: true,
+    })),
+  ];
+
+  for (const { offer, isOutlier, outlierReason, isExcluded } of rowsToRender) {
     const row = document.createElement('tr');
-    const delta = computeDelta(offer.landedPrice, tcgMarketPrice);
-    if (delta?.isCheaper) {
+    const netResult = netMode ? computeNetSpread(offer.landedPrice, tcgMarketPrice, spread) : null;
+    const rawDelta = !netMode ? computeDelta(offer.landedPrice, tcgMarketPrice) : null;
+
+    if (isExcluded) {
+      row.classList.add('offer-row-excluded');
+    } else if (isOutlier) {
+      row.classList.add('offer-row-outlier');
+    } else if (netMode ? netResult?.meetsTarget : rawDelta?.isCheaper) {
       row.classList.add('offer-row-cheaper');
     }
 
-    // Listing column (source tag + truncated clickable title with tooltip)
+    // Listing column
     const listingCell = document.createElement('td');
     listingCell.className = 'col-listing';
 
@@ -129,7 +218,19 @@ function renderOffersTable(offers: Offer[], tcgMarketPrice: number | null): void
     sourceBadge.textContent = offer.sourceLabel;
     metaLine.appendChild(sourceBadge);
 
-    if (offer.condition) {
+    if (isExcluded) {
+      const excludedBadge = document.createElement('span');
+      excludedBadge.className = 'excluded-badge';
+      excludedBadge.textContent = 'Excluded';
+      if (offer.excludeReason) excludedBadge.title = offer.excludeReason;
+      metaLine.appendChild(excludedBadge);
+    } else if (isOutlier) {
+      const outlierBadge = document.createElement('span');
+      outlierBadge.className = 'outlier-badge';
+      outlierBadge.textContent = 'Verify: Outlier';
+      if (outlierReason) outlierBadge.title = outlierReason;
+      metaLine.appendChild(outlierBadge);
+    } else if (offer.condition) {
       const cond = document.createElement('span');
       cond.className = 'offer-cond';
       cond.textContent = offer.condition;
@@ -146,27 +247,62 @@ function renderOffersTable(offers: Offer[], tcgMarketPrice: number | null): void
     link.textContent = offer.title;
     listingCell.appendChild(link);
 
+    if (isExcluded && offer.excludeReason) {
+      const reasonEl = document.createElement('div');
+      reasonEl.className = 'offer-sub';
+      reasonEl.textContent = offer.excludeReason;
+      listingCell.appendChild(reasonEl);
+    } else if (isOutlier && outlierReason) {
+      const reasonEl = document.createElement('div');
+      reasonEl.className = 'offer-sub offer-sub-warn';
+      reasonEl.textContent = outlierReason;
+      listingCell.appendChild(reasonEl);
+    }
+
     // Landed price column
     const landedCell = document.createElement('td');
     landedCell.className = 'col-num';
     const landedMain = document.createElement('div');
     landedMain.className = 'offer-landed';
-    landedMain.textContent = formatMoney(offer.landedPrice);
+    landedMain.textContent = formatMoney(
+      netMode && netResult ? netResult.sourceLandedWithTax : offer.landedPrice,
+    );
     const landedSub = document.createElement('div');
     landedSub.className = offer.shippingUnknown ? 'offer-sub offer-sub-warn' : 'offer-sub';
-    landedSub.textContent = formatShippingSub(offer);
+    landedSub.textContent =
+      netMode && spread.buyerTaxPct > 0
+        ? `${formatShippingSub(offer)} + ${spread.buyerTaxPct}% tax`
+        : formatShippingSub(offer);
     landedCell.append(landedMain, landedSub);
 
-    // Delta column
+    // Delta / Net Spread column
     const deltaCell = document.createElement('td');
     deltaCell.className = 'col-num';
-    if (delta) {
+    if (isExcluded) {
+      deltaCell.textContent = '—';
+      deltaCell.classList.add('offer-sub');
+    } else if (netMode) {
+      if (netResult) {
+        const deltaMain = document.createElement('div');
+        deltaMain.className = netResult.isProfitable ? 'delta-cheaper' : 'delta-negative';
+        deltaMain.textContent = formatSignedMoney(netResult.netSpread);
+        deltaMain.title = `TCG Net Payout ${formatMoney(netResult.tcgNetPayout)} − Landed ${formatMoney(netResult.sourceLandedWithTax)}`;
+
+        const deltaSub = document.createElement('div');
+        deltaSub.className = netResult.isProfitable ? 'offer-sub delta-cheaper' : 'offer-sub delta-negative';
+        deltaSub.textContent = formatSignedPercent(netResult.netSpreadPct);
+        deltaCell.append(deltaMain, deltaSub);
+      } else {
+        deltaCell.textContent = '—';
+        deltaCell.classList.add('offer-sub');
+      }
+    } else if (rawDelta) {
       const deltaMain = document.createElement('div');
-      deltaMain.className = delta.isCheaper ? 'delta-cheaper' : 'delta-higher';
-      deltaMain.textContent = formatSignedMoney(delta.dollarDelta);
+      deltaMain.className = rawDelta.isCheaper ? 'delta-cheaper' : 'delta-higher';
+      deltaMain.textContent = formatSignedMoney(rawDelta.dollarDelta);
       const deltaSub = document.createElement('div');
-      deltaSub.className = delta.isCheaper ? 'offer-sub delta-cheaper' : 'offer-sub';
-      deltaSub.textContent = formatSignedPercent(delta.percentDelta);
+      deltaSub.className = rawDelta.isCheaper ? 'offer-sub delta-cheaper' : 'offer-sub';
+      deltaSub.textContent = formatSignedPercent(rawDelta.percentDelta);
       deltaCell.append(deltaMain, deltaSub);
     } else {
       deltaCell.textContent = '—';
@@ -185,6 +321,8 @@ function renderPrices(prices: PricesState, tcgMarketPrice: number | null): void 
   offersTable.classList.add('hidden');
   pricesFooter.classList.add('hidden');
   sourceMetaBadge.classList.add('hidden');
+  summaryBar.classList.add('hidden');
+  marketMissingNotice.classList.add('hidden');
 
   refreshPricesBtn.disabled = prices.status === 'loading';
   refreshPricesBtn.textContent = prices.status === 'loading' ? 'Loading...' : 'Refresh';
@@ -217,14 +355,39 @@ function renderPrices(prices: PricesState, tcgMarketPrice: number | null): void 
         : 'slice-badge badge-live';
   sourceMetaBadge.classList.remove('hidden');
 
-  if (data.offers.length === 0) {
+  const filteredCount =
+    typeof data.filteredCount === 'number'
+      ? data.filteredCount
+      : data.offers.filter((o) => o.filterStatus === 'excluded').length;
+  const acceptedCount = data.offers.filter((o) => o.filterStatus !== 'excluded').length;
+
+  toggleNetSpread.checked = currentSettings.spread.showNetSpread;
+  toggleShowFiltered.checked = showFilteredOffers;
+  if (filteredCount > 0) {
+    toggleFilteredLabel.textContent = `Show filtered (${filteredCount})`;
+    toggleFilteredWrap.classList.remove('hidden');
+  } else {
+    toggleFilteredWrap.classList.add('hidden');
+  }
+  summaryBar.classList.remove('hidden');
+
+  if (tcgMarketPrice === null || !Number.isFinite(tcgMarketPrice) || tcgMarketPrice <= 0) {
+    marketMissingNotice.classList.remove('hidden');
+  }
+
+  const hasVisibleRows = acceptedCount > 0 || (showFilteredOffers && filteredCount > 0);
+  if (!hasVisibleRows) {
     pricesEmpty.classList.remove('hidden');
   } else {
     renderOffersTable(data.offers, tcgMarketPrice);
     offersTable.classList.remove('hidden');
   }
 
-  pricesFooter.textContent = `${data.offers.length} offer${data.offers.length === 1 ? '' : 's'} · ${data.source.latencyMs}ms · Updated ${formatTime(data.fetchedAt)}`;
+  const typeLabel = data.classification?.productType
+    ? ` · ${formatProductTypeLabel(data.classification.productType)}`
+    : '';
+  const filteredText = filteredCount > 0 ? ` · ${filteredCount} filtered` : '';
+  pricesFooter.textContent = `${acceptedCount} offer${acceptedCount === 1 ? '' : 's'}${filteredText}${typeLabel} · ${data.source.latencyMs}ms · Updated ${formatTime(data.fetchedAt)}`;
   pricesFooter.classList.remove('hidden');
 }
 
@@ -296,6 +459,7 @@ function renderContext(context: ProductContext, prices: PricesState): void {
 }
 
 function renderState(state: PanelState): void {
+  lastPanelState = state;
   switch (state.status) {
     case 'unsupported':
       setStatusPill('Idle', 'neutral');
@@ -320,6 +484,12 @@ function renderState(state: PanelState): void {
   }
 }
 
+function reRenderCurrentPrices(): void {
+  if (lastPanelState?.status === 'ready') {
+    renderPrices(lastPanelState.prices, lastPanelState.context.tcgMarketPrice);
+  }
+}
+
 function showSettingsFeedback(message: string, isError = false): void {
   settingsFeedback.textContent = message;
   settingsFeedback.className = isError
@@ -328,19 +498,32 @@ function showSettingsFeedback(message: string, isError = false): void {
   settingsFeedback.classList.remove('hidden');
 }
 
-async function loadSettingsIntoForm(): Promise<void> {
+async function loadSettings(): Promise<void> {
   try {
     const settings = (await chrome.runtime.sendMessage({
       type: 'GET_SETTINGS',
     } satisfies ExtensionMessage)) as ExtensionSettings | undefined;
-    backendUrlInput.value = settings?.backendUrl ?? DEFAULT_BACKEND_URL;
+    if (settings) {
+      currentSettings = {
+        backendUrl: settings.backendUrl ?? DEFAULT_BACKEND_URL,
+        spread: sanitizeSpreadConfig(settings.spread),
+      };
+    }
   } catch {
-    backendUrlInput.value = DEFAULT_BACKEND_URL;
+    currentSettings = {
+      backendUrl: DEFAULT_EXTENSION_SETTINGS.backendUrl,
+      spread: { ...DEFAULT_SPREAD_CONFIG },
+    };
   }
+  populateSettingsInputs(currentSettings);
+  reRenderCurrentPrices();
 }
 
-async function saveBackendUrl(rawUrl: string): Promise<void> {
-  const normalized = normalizeBackendUrl(rawUrl);
+async function persistSettings(
+  next: ExtensionSettings,
+  feedbackPrefix = 'Saved',
+): Promise<void> {
+  const normalized = normalizeBackendUrl(next.backendUrl);
   if (!normalized) {
     showSettingsFeedback('Enter a valid http:// or https:// backend URL.', true);
     return;
@@ -350,12 +533,24 @@ async function saveBackendUrl(rawUrl: string): Promise<void> {
   try {
     const response = (await chrome.runtime.sendMessage({
       type: 'SAVE_SETTINGS',
-      payload: { backendUrl: normalized },
-    } satisfies ExtensionMessage)) as { ok: boolean; settings?: ExtensionSettings } | undefined;
+      payload: {
+        backendUrl: normalized,
+        spread: sanitizeSpreadConfig(next.spread),
+      },
+    } satisfies ExtensionMessage)) as
+      | { ok: boolean; settings?: ExtensionSettings; refetched?: boolean }
+      | undefined;
 
     if (response?.ok) {
-      backendUrlInput.value = response.settings?.backendUrl ?? normalized;
-      showSettingsFeedback('Saved. Refreshing prices...');
+      currentSettings = {
+        backendUrl: response.settings?.backendUrl ?? normalized,
+        spread: sanitizeSpreadConfig(response.settings?.spread ?? next.spread),
+      };
+      populateSettingsInputs(currentSettings);
+      reRenderCurrentPrices();
+      showSettingsFeedback(
+        response.refetched ? `${feedbackPrefix}. Refreshing prices...` : `${feedbackPrefix}.`,
+      );
     } else {
       showSettingsFeedback('Could not save settings.', true);
     }
@@ -428,17 +623,55 @@ settingsBtn.addEventListener('click', () => {
   settingsBtn.setAttribute('aria-expanded', String(!isHidden));
   if (!isHidden) {
     settingsFeedback.classList.add('hidden');
-    void loadSettingsIntoForm();
+    void loadSettings();
   }
 });
 
 settingsSaveBtn.addEventListener('click', () => {
-  void saveBackendUrl(backendUrlInput.value);
+  void persistSettings({
+    backendUrl: backendUrlInput.value,
+    spread: {
+      ...currentSettings.spread,
+      tcgFeePct: readSettingsNumber(cfgTcgFee, DEFAULT_SPREAD_CONFIG.tcgFeePct),
+      paymentFeePct: readSettingsNumber(cfgPayFee, DEFAULT_SPREAD_CONFIG.paymentFeePct),
+      paymentFixedFee: readSettingsNumber(cfgPayFixed, DEFAULT_SPREAD_CONFIG.paymentFixedFee),
+      outboundShipping: readSettingsNumber(cfgOutboundShip, DEFAULT_SPREAD_CONFIG.outboundShipping),
+      buyerTaxPct: readSettingsNumber(cfgBuyerTax, DEFAULT_SPREAD_CONFIG.buyerTaxPct),
+      outlierThresholdPct: readSettingsNumber(cfgOutlierPct, DEFAULT_SPREAD_CONFIG.outlierThresholdPct),
+      minSpreadDollars: readSettingsNumber(cfgMinDollars, DEFAULT_SPREAD_CONFIG.minSpreadDollars),
+      minSpreadPct: readSettingsNumber(cfgMinPct, DEFAULT_SPREAD_CONFIG.minSpreadPct),
+    },
+  });
 });
 
 settingsResetBtn.addEventListener('click', () => {
-  backendUrlInput.value = DEFAULT_BACKEND_URL;
-  void saveBackendUrl(DEFAULT_BACKEND_URL);
+  void persistSettings(
+    {
+      backendUrl: DEFAULT_EXTENSION_SETTINGS.backendUrl,
+      spread: { ...DEFAULT_SPREAD_CONFIG },
+    },
+    'Reset to defaults',
+  );
+});
+
+toggleNetSpread.addEventListener('change', () => {
+  currentSettings = {
+    ...currentSettings,
+    spread: {
+      ...currentSettings.spread,
+      showNetSpread: toggleNetSpread.checked,
+    },
+  };
+  reRenderCurrentPrices();
+  void chrome.runtime.sendMessage({
+    type: 'SAVE_SETTINGS',
+    payload: { spread: { showNetSpread: toggleNetSpread.checked } },
+  } satisfies ExtensionMessage);
+});
+
+toggleShowFiltered.addEventListener('change', () => {
+  showFilteredOffers = toggleShowFiltered.checked;
+  reRenderCurrentPrices();
 });
 
 refreshBtn.addEventListener('click', () => {
@@ -457,4 +690,6 @@ pricesRetryBtn.addEventListener('click', () => {
   void triggerPriceRefresh();
 });
 
-void requestActiveState();
+void loadSettings().finally(() => {
+  void requestActiveState();
+});

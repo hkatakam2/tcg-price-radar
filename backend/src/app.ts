@@ -4,6 +4,9 @@ import { getEbayBaseUrl, type AppConfig } from './config.js';
 import { EbayAuthClient } from './ebay/auth.js';
 import { EbayBrowseClient } from './ebay/client.js';
 import { EbayApiError } from './ebay/errors.js';
+import { classifyProduct } from './guardrails/classifier.js';
+import { applyGuardrails } from './guardrails/filterPipeline.js';
+import { buildEbayQuery } from './guardrails/queryBuilder.js';
 import type { ApiErrorResponse, PriceLookupResponse } from './types.js';
 
 export interface AppDependencies {
@@ -15,6 +18,8 @@ interface PricesQueryString {
   title?: string;
   isSealed?: string;
   limit?: string;
+  tcgMarketPrice?: string;
+  outlierThresholdPct?: string;
 }
 
 function parseOrigin(corsOrigin: string): boolean | string | string[] {
@@ -26,6 +31,25 @@ function parseOrigin(corsOrigin: string): boolean | string | string[] {
       .filter(Boolean);
   }
   return corsOrigin;
+}
+
+function parseOptionalBoolean(raw: string | undefined): boolean | undefined {
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  return undefined;
+}
+
+function parseOptionalPositiveNumber(raw: string | undefined): number | null {
+  if (!raw?.trim()) return null;
+  const parsed = Number.parseFloat(raw.trim());
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function parseOptionalThreshold(raw: string | undefined): number | undefined {
+  if (!raw?.trim()) return undefined;
+  const parsed = Number.parseFloat(raw.trim());
+  if (!Number.isFinite(parsed)) return undefined;
+  return Math.min(99, Math.max(1, parsed));
 }
 
 export async function buildApp(
@@ -113,18 +137,51 @@ export async function buildApp(
       return reply.status(400).send(body);
     }
 
-    const rawLimit = request.query.limit ? Number.parseInt(request.query.limit, 10) : config.ebayResultLimit;
+    const isSealed = parseOptionalBoolean(request.query.isSealed);
+    const tcgMarketPrice = parseOptionalPositiveNumber(request.query.tcgMarketPrice);
+    const outlierThresholdPct = parseOptionalThreshold(request.query.outlierThresholdPct);
+
+    const rawLimit = request.query.limit
+      ? Number.parseInt(request.query.limit, 10)
+      : config.ebayResultLimit;
     const limit =
       Number.isFinite(rawLimit) && rawLimit > 0
         ? Math.min(rawLimit, 50)
         : config.ebayResultLimit;
 
-    const result = await ebayClient.searchBuyItNow(title, limit);
+    const { productType, language } = classifyProduct(title, isSealed);
+    const { effectiveQuery, negativeKeywords } = buildEbayQuery(title, {
+      productType,
+      language,
+    });
+
+    // Over-fetch slightly so post-fetch exclusions don't starve accepted results.
+    const fetchLimit = Math.min(Math.max(limit * 2, 20), 50);
+    const result = await ebayClient.searchBuyItNow(effectiveQuery, fetchLimit);
+
+    const evaluated = applyGuardrails(result.offers, {
+      sourceTitle: title,
+      productType,
+      language,
+      isSealed,
+      tcgMarketPrice,
+      outlierThresholdPct,
+    });
+
+    const accepted = evaluated.filter((offer) => offer.filterStatus === 'accepted').slice(0, limit);
+    const excluded = evaluated.filter((offer) => offer.filterStatus === 'excluded');
 
     const payload: PriceLookupResponse = {
       productId,
       query: title,
-      offers: result.offers,
+      classification: {
+        productType,
+        language,
+        effectiveQuery,
+        negativeKeywords,
+      },
+      filteredCount: excluded.length,
+      offers: [...accepted, ...excluded],
       source: result.source,
       fetchedAt: result.fetchedAt,
     };

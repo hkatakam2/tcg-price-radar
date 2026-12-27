@@ -98,6 +98,10 @@ export function normalizeEbaySearchResponse(
       url: item.itemWebUrl,
       matchConfidence: 'title',
       fetchedAt,
+      isOutlier: false,
+      outlierReason: null,
+      filterStatus: 'accepted',
+      excludeReason: null,
     });
   }
 
